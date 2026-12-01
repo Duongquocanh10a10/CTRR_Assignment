@@ -8,15 +8,18 @@ struct PathNode {
     double f;
     double g;
     double h;
+    double pSafe;
     PathNode* next;
 };
 
-PathNode* createPathNode(const std::string& name, double f, double g, double h, PathNode* next = nullptr) {
+PathNode* createPathNode(const std::string& name, double f, double g, double h,
+                         PathNode* next = nullptr, double pSafe = 1.0) {
     PathNode* node = new PathNode;
     node->name = name;
     node->f = f;
     node->g = g;
     node->h = h;
+    node->pSafe = pSafe;
     node->next = next;
     return node;
 }
@@ -29,7 +32,7 @@ void freePath(PathNode* head) {
     }
 }
 
-// ============================================================================
+
 // SHARED ENGINE (Constants, Min-Heap, Tie-Breaking Comparator, Generic A*)
 // ============================================================================
 namespace {
@@ -213,7 +216,7 @@ PathNode* runAStar(int numStates,
     return head;
 }
 
-// ============================================================================
+
 // SHARED GRID CONVENTIONS (Tasks 4 & 5)
 // ============================================================================
 
@@ -234,7 +237,7 @@ inline int cellToId(int x, int y, int n) {
     return x * n + y;
 }
 
-// ============================================================================
+
 // TASK 4 HELPERS: Game Character Navigation with Multi-Terrain Obstacles
 // ============================================================================
 
@@ -331,7 +334,7 @@ struct GameAdapter {
 
 } // namespace
 
-// ============================================================================
+
 // TASK 4: Game Character Navigation with Multi-Terrain Obstacles
 // ============================================================================
 PathNode* findGamePath(int mapGrid[100][100], int m, int n, int startX,
@@ -356,6 +359,14 @@ PathNode* findGamePath(int mapGrid[100][100], int m, int n, int startX,
     adapter.goalCell = cellToId(goalX, goalY, n);
     adapter.mode = (mode == 1 || mode == 2) ? mode : 1;
 
-    return runAStar(m * n, cellToId(startX, startY, n), adapter);
+    PathNode* fullPath = runAStar(m * n, cellToId(startX, startY, n), adapter);
+    // Per LMS Task 4 format, the returned list contains only the movement actions
+    // (starting from the first move, omitting the initial "Start" node when a move was taken).
+    if (fullPath != nullptr && fullPath->next != nullptr) {
+        PathNode* firstMove = fullPath->next;
+        delete fullPath;
+        return firstMove;
+    }
+    return fullPath;
 }
 

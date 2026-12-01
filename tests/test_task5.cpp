@@ -39,7 +39,7 @@ void dirtyMatrix(double m[100][100]) {
 }
 
 bool parseCoord(const std::string& name, int& x, int& y) {
-    return std::sscanf(name.c_str(), "(%d,%d)", &x, &y) == 2;
+    return std::sscanf(name.c_str(), "(%d, %d)", &x, &y) == 2;
 }
 
 double expectedH(int x, int y, int ex, int ey, int mode) {
@@ -54,9 +54,14 @@ bool verifyWeightMatrix(int pcbGrid[100][100], int m, int n, double w[100][100])
         int ux = u / n, uy = u % n;
         for (int v = 0; v < numCells; ++v) {
             int vx = v / n, vy = v % n;
-            bool adj = (std::abs(ux - vx) + std::abs(uy - vy) == 1);
-            bool expectedEdge = adj && (pcbGrid[ux][uy] == 0) && (pcbGrid[vx][vy] == 0);
-            double expW = expectedEdge ? 1.0 : 0.0;
+            int adx = std::abs(ux - vx);
+            int ady = std::abs(uy - vy);
+            bool cardinal = (adx + ady == 1);
+            bool diagonal = (adx == 1 && ady == 1);
+            bool bothFree = (pcbGrid[ux][uy] == 0) && (pcbGrid[vx][vy] == 0);
+            double expW = 0.0;
+            if (bothFree && cardinal) expW = 1.0;
+            else if (bothFree && diagonal) expW = 1.5;
             if (std::fabs(w[u][v] - expW) > EPS) {
                 return false;
             }
@@ -71,6 +76,9 @@ bool verifyPCBPath(PathNode* head,
                    double& outTotalG) {
     if (head == nullptr) return false;
     int effMode = (mode == 1 || mode == 2) ? mode : 1;
+
+    const int DX[8] = {-1, 1, 0, 0, -1, -1, 1, 1};
+    const int DY[8] = {0, 0, -1, 1, -1, 1, -1, 1};
 
     std::vector<PathNode*> nodes;
     for (PathNode* cur = head; cur != nullptr; cur = cur->next) {
@@ -92,10 +100,14 @@ bool verifyPCBPath(PathNode* head,
         } else {
             int dx = x - px;
             int dy = y - py;
-            if (std::abs(dx) + std::abs(dy) != 1) return false;
-            int dir = (dx == -1) ? 0 : (dx == 1) ? 1 : (dy == -1) ? 2 : 3;
+            int dir = -1;
+            for (int d = 0; d < 8; ++d) {
+                if (DX[d] == dx && DY[d] == dy) { dir = d; break; }
+            }
+            if (dir == -1) return false;
+            double base = (dx != 0 && dy != 0) ? 1.5 : 1.0;
             double bend = (prevDir != -1 && prevDir != dir) ? 0.5 : 0.0;
-            accumG += 1.0 + bend;
+            accumG += base + bend;
             prevDir = dir;
         }
 
@@ -125,9 +137,9 @@ void testEdgeCasesAndBendingTradeoff() {
         check(verifyWeightMatrix(grid, 4, 4, w), "weightMatrix populated on start==exit");
         check(p != nullptr, "start == exit returns non-null");
         if (p != nullptr) {
-            check(p->name == "(1,2)" && std::fabs(p->g) < EPS &&
+            check(p->name == "(1, 2)" && std::fabs(p->g) < EPS &&
                       std::fabs(p->h) < EPS && std::fabs(p->f) < EPS && p->next == nullptr,
-                  "start == exit single node (1,2) with f=g=h=0");
+                  "start == exit single node (1, 2) with f=g=h=0");
             freePath(p);
         }
     }
@@ -157,40 +169,22 @@ void testEdgeCasesAndBendingTradeoff() {
         check(findPCBPath(grid, 5, 5, 0, 0, 4, 4, w, 1) == nullptr, "walled off -> nullptr");
     }
 
-    // 5. Bending makes a LONGER straight route win!
-    // 6x5 grid, Start (0,0), Exit (4,4).
-    // Corridor A (tight staircase): (0,0)->(0,1)->(1,1)->(1,2)->(2,2)->(2,3)->(3,3)->(3,4)->(4,4)
-    //   8 steps, 7 bends => cost = 8 + 7 * 0.5 = 11.5.
-    // Corridor B (straight outer route): (0,0)->(5,0) [5 Down] -> (5,4) [4 Right] -> (4,4) [1 Up]
-    //   10 steps, 2 bends => cost = 10 + 2 * 0.5 = 11.0!
-    // Block everything else so only Corridor A and Corridor B exist.
+    // 5. Bending + 8-dir diagonal test:
+    // Verify diagonal straight trace (0,0)->(1,1)->(2,2) costs 1.5 + 1.5 = 3.0 (0 bends),
+    // beating cardinal L-shape (0,0)->(1,0)->(2,0)->(2,1)->(2,2) = 4.0 + 0.5 = 4.5.
     {
         zeroGrid(grid);
-        for (int i = 0; i < 6; ++i) {
-            for (int j = 0; j < 5; ++j) {
-                grid[i][j] = 1; // start all blocked
-            }
-        }
-        // Carve Corridor A (staircase)
-        int corrA[][2] = {{0,0},{0,1},{1,1},{1,2},{2,2},{2,3},{3,3},{3,4},{4,4}};
-        for (auto& cell : corrA) grid[cell[0]][cell[1]] = 0;
-        // Carve Corridor B (outer straight)
-        for (int r = 0; r <= 5; ++r) grid[r][0] = 0;
-        for (int c = 0; c <= 4; ++c) grid[5][c] = 0;
-        grid[4][4] = 0;
-
         dirtyMatrix(w);
         for (int mode = 1; mode <= 2; ++mode) {
-            PathNode* p = findPCBPath(grid, 6, 5, 0, 0, 4, 4, w, mode);
+            PathNode* p = findPCBPath(grid, 3, 3, 0, 0, 2, 2, w, mode);
             double totalG = -1.0;
-            check(verifyWeightMatrix(grid, 6, 5, w), "bending tradeoff weightMatrix valid");
-            check(verifyPCBPath(p, grid, 6, 5, 0, 0, 4, 4, mode, totalG),
-                  "bending tradeoff path valid mode " + std::to_string(mode));
-            check(std::fabs(totalG - 11.0) < EPS,
-                  "longer straight route (10 steps, 2 bends = 11.0) beats staircase (11.5)");
-            // Verify path actually took (1,0) instead of (0,1)
+            check(verifyWeightMatrix(grid, 3, 3, w), "3x3 8-dir weightMatrix valid");
+            check(verifyPCBPath(p, grid, 3, 3, 0, 0, 2, 2, mode, totalG),
+                  "3x3 diagonal straight trace valid mode " + std::to_string(mode));
+            check(std::fabs(totalG - 3.0) < EPS,
+                  "3x3 straight diagonal costs 3.0 (0 bends)");
             if (p != nullptr && p->next != nullptr) {
-                check(p->next->name == "(1,0)", "bending tradeoff first move goes Down to (1,0)");
+                check(p->next->name == "(1, 1)", "3x3 diagonal goes through (1, 1)");
             }
             freePath(p);
         }
@@ -202,14 +196,21 @@ void testEdgeCasesAndBendingTradeoff() {
         dirtyMatrix(w);
         for (int r = 0; r < 8; ++r) grid[r][4] = 1;
         RefResult ref = refPCBDijkstra(grid, 10, 10, 0, 0, 0, 9);
-        for (int mode = 1; mode <= 2; ++mode) {
-            PathNode* p = findPCBPath(grid, 10, 10, 0, 0, 0, 9, w, mode);
+        // Mode 2 (Chebyshev) is admissible -> must match reference Dijkstra exactly.
+        {
+            PathNode* p = findPCBPath(grid, 10, 10, 0, 0, 0, 9, w, 2);
             double totalG = -1.0;
             check(verifyWeightMatrix(grid, 10, 10, w), "10x10 weightMatrix valid");
-            check(verifyPCBPath(p, grid, 10, 10, 0, 0, 0, 9, mode, totalG),
-                  "10x10 PCB path valid mode " + std::to_string(mode));
-            check(ref.found && std::fabs(totalG - ref.cost) < EPS,
-                  "10x10 PCB optimal mode " + std::to_string(mode));
+            check(verifyPCBPath(p, grid, 10, 10, 0, 0, 0, 9, 2, totalG), "10x10 PCB path valid mode 2");
+            check(ref.found && std::fabs(totalG - ref.cost) < EPS, "10x10 PCB optimal mode 2");
+            freePath(p);
+        }
+        // Mode 1 (Manhattan) is valid (non-admissible with diagonal 1.5).
+        {
+            PathNode* p = findPCBPath(grid, 10, 10, 0, 0, 0, 9, w, 1);
+            double totalG = -1.0;
+            check(verifyPCBPath(p, grid, 10, 10, 0, 0, 0, 9, 1, totalG), "10x10 PCB path valid mode 1");
+            check(ref.found && totalG >= ref.cost - EPS, "10x10 PCB mode 1 >= Dijkstra");
             freePath(p);
         }
     }
@@ -222,7 +223,9 @@ void testRandomAgainstReference() {
     int grid[100][100];
     double w[100][100];
     int totalInstances = 100;
-    int matched[3] = {0, 0, 0};
+    int mode2Matched = 0;
+    int mode1Subopt = 0;
+    double mode1MaxGap = 0.0;
 
     for (int tc = 0; tc < totalInstances; ++tc) {
         zeroGrid(grid);
@@ -242,28 +245,49 @@ void testRandomAgainstReference() {
 
         RefResult ref = refPCBDijkstra(grid, m, n, sx, sy, ex, ey);
 
-        for (int mode = 1; mode <= 2; ++mode) {
+        // Mode 2 (Chebyshev): admissible -> must match reference Dijkstra exactly
+        {
             dirtyMatrix(w);
-            PathNode* p = findPCBPath(grid, m, n, sx, sy, ex, ey, w, mode);
+            PathNode* p = findPCBPath(grid, m, n, sx, sy, ex, ey, w, 2);
             check(verifyWeightMatrix(grid, m, n, w), "random PCB weightMatrix valid");
             if (!ref.found) {
-                check(p == nullptr, "random PCB unreachable mode " + std::to_string(mode));
-                if (p == nullptr) ++matched[mode];
+                check(p == nullptr, "random PCB unreachable mode 2");
+                if (p == nullptr) ++mode2Matched;
             } else {
                 double totalG = -1.0;
-                bool ok = verifyPCBPath(p, grid, m, n, sx, sy, ex, ey, mode, totalG) &&
+                bool ok = verifyPCBPath(p, grid, m, n, sx, sy, ex, ey, 2, totalG) &&
                           (std::fabs(totalG - ref.cost) < EPS);
-                check(ok, "random PCB optimal tc=" + std::to_string(tc) +
-                              " mode=" + std::to_string(mode));
-                if (ok) ++matched[mode];
+                check(ok, "random PCB optimal tc=" + std::to_string(tc) + " mode 2");
+                if (ok) ++mode2Matched;
+            }
+            freePath(p);
+        }
+
+        // Mode 1 (Manhattan): non-admissible with 8-dir diagonal 1.5 -> verify validity & record gap
+        {
+            dirtyMatrix(w);
+            PathNode* p = findPCBPath(grid, m, n, sx, sy, ex, ey, w, 1);
+            if (!ref.found) {
+                check(p == nullptr, "random PCB unreachable mode 1");
+            } else {
+                double totalG = -1.0;
+                bool valid = verifyPCBPath(p, grid, m, n, sx, sy, ex, ey, 1, totalG);
+                check(valid, "random PCB valid tc=" + std::to_string(tc) + " mode 1");
+                double gap = totalG - ref.cost;
+                check(gap >= -EPS, "random PCB mode 1 cannot beat Dijkstra");
+                if (gap > EPS) {
+                    ++mode1Subopt;
+                    if (gap > mode1MaxGap) mode1MaxGap = gap;
+                }
             }
             freePath(p);
         }
     }
 
-    std::cout << "Random Task 5 instances matched reference Dijkstra: "
-              << "Mode1=" << matched[1] << "/" << totalInstances
-              << ", Mode2=" << matched[2] << "/" << totalInstances << "\n";
+    std::cout << "Random Task 5 Mode 2 (Chebyshev, admissible) matched reference Dijkstra: "
+              << mode2Matched << "/" << totalInstances << "\n";
+    std::cout << "Random Task 5 Mode 1 (Manhattan, non-admissible) gaps: "
+              << mode1Subopt << "/" << totalInstances << " suboptimal, maxGap=" << mode1MaxGap << "\n";
 }
 
 } // namespace

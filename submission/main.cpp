@@ -8,13 +8,17 @@
 #include <vector>
 
 // Demo copy of printPath (mirrors the LMS CodeRunner version; main.cpp is not sent to CodeRunner).
-void printPath(PathNode* head) {
+void printPath(PathNode* head, bool showPsafe = false) {
     std::cout << "Solution Path:\n";
     while (head != nullptr) {
         std::cout << "Node: " << head->name
                   << " | f: " << head->f
                   << " | g: " << head->g
-                  << " | h: " << head->h << "\n";
+                  << " | h: " << head->h;
+        if (showPsafe) {
+            std::cout << " | pSafe: " << head->pSafe;
+        }
+        std::cout << "\n";
         head = head->next;
     }
 }
@@ -219,8 +223,8 @@ void demoTask3() {
     for (int i = 0; i < 3; ++i) {
         std::cout << "-- lambda = " << lambdas[i] << " (Mode 2: Euclidean) --\n";
         PathNode* path = findProbabilisticPath(distM, riskM, coords, 0, 3, lambdas[i], 2);
-        printPath(path);
-        std::cout << "P_safe = " << g_lastPsafe << "\n";
+        printPath(path, true);
+        std::cout << "g_lastPsafe = " << g_lastPsafe << "\n";
         freePath(path);
     }
     std::cout << "\n";

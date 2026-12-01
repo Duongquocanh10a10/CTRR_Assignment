@@ -182,7 +182,7 @@ inline RefResult refGameDijkstra(int mapGrid[100][100], int m, int n,
         });
 }
 
-// Reference solver specifically for Task 5 (4-dir PCB Wire Routing with Bending Penalty).
+// Reference solver specifically for Task 5 (8-dir PCB Wire Routing with Bending Penalty).
 inline RefResult refPCBDijkstra(int pcbGrid[100][100], int m, int n,
                                 int startX, int startY, int exitX, int exitY) {
     if (m <= 0 || n <= 0 || m * n > 100) return {false, 1e18, {}};
@@ -190,26 +190,27 @@ inline RefResult refPCBDijkstra(int pcbGrid[100][100], int m, int n,
     if (exitX < 0 || exitX >= m || exitY < 0 || exitY >= n) return {false, 1e18, {}};
     if (pcbGrid[startX][startY] != 0 || pcbGrid[exitX][exitY] != 0) return {false, 1e18, {}};
 
-    const int dx[4] = {-1, 1, 0, 0};
-    const int dy[4] = {0, 0, -1, 1};
+    const int dx[8] = {-1, 1, 0, 0, -1, -1, 1, 1};
+    const int dy[8] = {0, 0, -1, 1, -1, 1, -1, 1};
     int exitCell = exitX * n + exitY;
 
     return refDijkstra(
-        m * n * 5,
-        (startX * n + startY) * 5 + 4,
-        [&](int s) { return (s / 5) == exitCell; },
+        m * n * 9,
+        (startX * n + startY) * 9 + 8,
+        [&](int s) { return (s / 9) == exitCell; },
         [&](int s, const std::function<void(int, double)>& visit) {
-            int cell = s / 5;
-            int prevDir = s % 5;
+            int cell = s / 9;
+            int prevDir = s % 9;
             int x = cell / n;
             int y = cell % n;
-            for (int d = 0; d < 4; ++d) {
+            for (int d = 0; d < 8; ++d) {
                 int nx = x + dx[d];
                 int ny = y + dy[d];
                 if (nx < 0 || nx >= m || ny < 0 || ny >= n) continue;
                 if (pcbGrid[nx][ny] != 0) continue;
-                double bend = (prevDir != 4 && prevDir != d) ? 0.5 : 0.0;
-                visit((nx * n + ny) * 5 + d, 1.0 + bend);
+                double base = (dx[d] != 0 && dy[d] != 0) ? 1.5 : 1.0;
+                double bend = (prevDir != 8 && prevDir != d) ? 0.5 : 0.0;
+                visit((nx * n + ny) * 9 + d, base + bend);
             }
         });
 }

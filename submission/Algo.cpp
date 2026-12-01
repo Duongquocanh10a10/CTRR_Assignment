@@ -214,15 +214,23 @@ struct MeshAdapter {
     double (*weightMatrix)[100];
     int goalNode;
     int degrees[MAX_NODES];
-    double minStep;
+    int distBFS[MAX_NODES];
+    double wMin;
 
     bool isGoal(int state) const {
         return state == goalNode;
     }
 
-    // Admissible & consistent heuristic: 0 at goal, minimum single-step cost elsewhere.
+    // Admissible & consistent reverse-BFS minimum-hop lower-bound heuristic:
+    // h(u) = d_BFS(u, goalNode) * w_min.
     double heuristic(int state) const {
-        return (state == goalNode) ? 0.0 : minStep;
+        if (state == goalNode) {
+            return 0.0;
+        }
+        if (distBFS[state] < 0) {
+            return INF;
+        }
+        return static_cast<double>(distBFS[state]) * wMin;
     }
 
     template <typename Callback>
@@ -245,9 +253,11 @@ struct MeshAdapter {
 // TASK 2 HELPERS: AUV Submarine Navigation in 3D Space
 // ============================================================================
 
-// R9: Isolated naming helper for Task 2.
-std::string formatNameAUV(int node) {
-    return std::to_string(node);
+// R9: Isolated naming helper for Task 2 — LMS format "(x,y,z)".
+std::string formatNameAUV(int coords[100][3], int node) {
+    return "(" + std::to_string(coords[node][0]) + "," +
+           std::to_string(coords[node][1]) + "," +
+           std::to_string(coords[node][2]) + ")";
 }
 
 // 3D spatial heuristic for Task 2.
@@ -294,7 +304,7 @@ struct AUVAdapter {
     }
 
     std::string formatName(int state, int /*prevState*/) const {
-        return formatNameAUV(state);
+        return formatNameAUV(coords, state);
     }
 };
 
@@ -302,19 +312,23 @@ struct AUVAdapter {
 // TASK 3 HELPERS: Probabilistic Pathfinding under Hazard Risk
 // ============================================================================
 
-// R9: Isolated naming helper for Task 3.
-std::string formatNameProbabilistic(int node) {
-    return std::to_string(node);
+// R9: Isolated naming helper for Task 3 — LMS format "(x,y)".
+std::string formatNameProbabilistic(int coords[100][2], int node) {
+    return "(" + std::to_string(coords[node][0]) + "," +
+           std::to_string(coords[node][1]) + ")";
 }
 
 // A5: 2D spatial heuristic for Task 3.
-// Mode 1: Manhattan, Mode 2: Euclidean. Invalid falls back to Mode 1.
+// Mode 1: Manhattan, Mode 2: Euclidean, Mode 3: Chebyshev. Invalid falls back to Mode 1.
 double heuristicProbabilistic(int coords[100][2], int node, int goal, int mode) {
     double dx = std::fabs(static_cast<double>(coords[node][0] - coords[goal][0]));
     double dy = std::fabs(static_cast<double>(coords[node][1] - coords[goal][1]));
 
     if (mode == 2) {
         return std::sqrt(dx * dx + dy * dy);
+    }
+    if (mode == 3) {
+        return std::max(dx, dy);
     }
     // Mode 1 (and fallback): 2D Manhattan.
     return dx + dy;
@@ -348,7 +362,7 @@ struct ProbabilisticAdapter {
     }
 
     std::string formatName(int state, int /*prevState*/) const {
-        return formatNameProbabilistic(state);
+        return formatNameProbabilistic(coords, state);
     }
 };
 
@@ -472,8 +486,8 @@ struct GameAdapter {
 // TASK 5 HELPERS: VLSI PCB Wire Routing with Bending Penalty
 // ============================================================================
 
-const int PCB_NUM_DIRS = 5;    // 0..3 = Up/Down/Left/Right, 4 = None (start state)
-const int PCB_DIR_NONE = 4;
+const int PCB_NUM_DIRS = 9;    // 0..7 = 8 directions, 8 = None (start state)
+const int PCB_DIR_NONE = 8;
 const double PCB_BEND_PENALTY = 0.5;
 
 // A6: In pcbGrid, 0 = free, 1 (non-zero) = obstacle.
@@ -481,11 +495,11 @@ inline bool isFreePCB(int cellValue) {
     return cellValue == 0;
 }
 
-// R9: Isolated naming helper for Task 5 -> "(x,y)".
+// R9: Isolated naming helper for Task 5 — LMS format "(x, y)".
 std::string formatNamePCB(int cellId, int n) {
     int x = cellId / n;
     int y = cellId % n;
-    return "(" + std::to_string(x) + "," + std::to_string(y) + ")";
+    return "(" + std::to_string(x) + ", " + std::to_string(y) + ")";
 }
 
 struct PCBAdapter {
@@ -516,8 +530,8 @@ struct PCBAdapter {
         int x = cell / n;
         int y = cell % n;
 
-        // 4-directional movement using the populated graph weightMatrix.
-        for (int d = 0; d < 4; ++d) {
+        // 8-directional movement using the populated graph weightMatrix.
+        for (int d = 0; d < 8; ++d) {
             int nx = x + DIR_DX[d];
             int ny = y + DIR_DY[d];
             if (!inGridBounds(nx, ny, m, n)) {
@@ -557,26 +571,47 @@ PathNode* findMeshPath(double weightMatrix[100][100], int startNode, int goalNod
     adapter.weightMatrix = weightMatrix;
     adapter.goalNode = goalNode;
 
-    // Precompute node degrees once (O(V^2)).
+    // Precompute node degrees once (O(V^2)) and initialize distBFS.
     for (int v = 0; v < MAX_NODES; ++v) {
         adapter.degrees[v] = degreeOf(weightMatrix, v);
+        adapter.distBFS[v] = -1;
     }
 
-    // Precompute minimum possible single-edge cost across the entire graph.
-    double minStep = INF;
+    // Reverse BFS from goalNode to compute minimum hop distance d_BFS(u, goalNode).
+    // Uses std::vector with a head index as a FIFO queue (R1: <queue> is forbidden).
+    std::vector<int> bfsQueue;
+    bfsQueue.reserve(MAX_NODES);
+    adapter.distBFS[goalNode] = 0;
+    bfsQueue.push_back(goalNode);
+    for (std::size_t qHead = 0; qHead < bfsQueue.size(); ++qHead) {
+        int curr = bfsQueue[qHead];
+        for (int u = 0; u < MAX_NODES; ++u) {
+            if (u != curr && adapter.distBFS[u] == -1 && hasEdge(weightMatrix[u][curr])) {
+                adapter.distBFS[u] = adapter.distBFS[curr] + 1;
+                bfsQueue.push_back(u);
+            }
+        }
+    }
+
+    // If startNode cannot reach goalNode in the graph, no path exists.
+    if (adapter.distBFS[startNode] == -1) {
+        return nullptr;
+    }
+
+    // Precompute w_min = minimum positive base edge weight across the graph (per LMS spec).
+    double wMin = INF;
     bool foundAnyEdge = false;
     for (int u = 0; u < MAX_NODES; ++u) {
         for (int v = 0; v < MAX_NODES; ++v) {
             if (u != v && hasEdge(weightMatrix[u][v])) {
-                double stepCost = weightMatrix[u][v] + 0.1 * static_cast<double>(adapter.degrees[v]);
-                if (stepCost < minStep) {
-                    minStep = stepCost;
+                if (weightMatrix[u][v] < wMin) {
+                    wMin = weightMatrix[u][v];
                 }
                 foundAnyEdge = true;
             }
         }
     }
-    adapter.minStep = foundAnyEdge ? minStep : 0.0;
+    adapter.wMin = foundAnyEdge ? wMin : 0.0;
 
     return runAStar(MAX_NODES, startNode, adapter);
 }
@@ -618,7 +653,7 @@ PathNode* findProbabilisticPath(double distMatrix[100][100],
     adapter.coords = coords;
     adapter.goalPoint = goalPoint;
     adapter.lambda = lambda;
-    adapter.mode = (mode == 1 || mode == 2) ? mode : 1;
+    adapter.mode = (mode == 1 || mode == 2 || mode == 3) ? mode : 1;
 
     std::vector<int> pathStates;
     PathNode* path = runAStar(MAX_NODES, startPoint, adapter, &pathStates);
@@ -627,12 +662,17 @@ PathNode* findProbabilisticPath(double distMatrix[100][100],
         return nullptr;
     }
 
-    // Independent survival probability along the returned path (1.0 for single-node path).
+    // Independent cumulative survival probability along the returned path
+    // (1.0 at start node, multiplied by (1 - riskMatrix[u][v]) at each edge).
     double pSafe = 1.0;
-    for (std::size_t i = 1; i < pathStates.size(); ++i) {
-        int u = pathStates[i - 1];
-        int v = pathStates[i];
-        pSafe *= (1.0 - riskMatrix[u][v]);
+    PathNode* cur = path;
+    for (std::size_t i = 0; i < pathStates.size() && cur != nullptr; ++i, cur = cur->next) {
+        if (i > 0) {
+            int u = pathStates[i - 1];
+            int v = pathStates[i];
+            pSafe *= (1.0 - riskMatrix[u][v]);
+        }
+        cur->pSafe = pSafe;
     }
     g_lastPsafe = pSafe;
 
@@ -664,7 +704,15 @@ PathNode* findGamePath(int mapGrid[100][100], int m, int n, int startX,
     adapter.goalCell = cellToId(goalX, goalY, n);
     adapter.mode = (mode == 1 || mode == 2) ? mode : 1;
 
-    return runAStar(m * n, cellToId(startX, startY, n), adapter);
+    PathNode* fullPath = runAStar(m * n, cellToId(startX, startY, n), adapter);
+    // Per LMS Task 4 format, the returned list contains only the movement actions
+    // (starting from the first move, omitting the initial "Start" node when a move was taken).
+    if (fullPath != nullptr && fullPath->next != nullptr) {
+        PathNode* firstMove = fullPath->next;
+        delete fullPath;
+        return firstMove;
+    }
+    return fullPath;
 }
 
 // ============================================================================
@@ -687,20 +735,25 @@ PathNode* findPCBPath(int pcbGrid[100][100], int m, int n, int startX,
         }
     }
 
-    // Populate symmetric weight 1.0 between 4-adjacent free cells.
+    // Populate symmetric weights: 1.0 for cardinal neighbors, 1.5 for diagonal neighbors
+    // (no corner-cutting restriction in Task 5 per LMS reference tests).
     for (int x = 0; x < m; ++x) {
         for (int y = 0; y < n; ++y) {
             if (!isFreePCB(pcbGrid[x][y])) {
                 continue;
             }
             int u = cellToId(x, y, n);
-            for (int d = 0; d < 4; ++d) {
-                int nx = x + DIR_DX[d];
-                int ny = y + DIR_DY[d];
-                if (inGridBounds(nx, ny, m, n) && isFreePCB(pcbGrid[nx][ny])) {
-                    int v = cellToId(nx, ny, n);
-                    weightMatrix[u][v] = 1.0;
+            for (int d = 0; d < 8; ++d) {
+                int dx = DIR_DX[d];
+                int dy = DIR_DY[d];
+                int nx = x + dx;
+                int ny = y + dy;
+                if (!inGridBounds(nx, ny, m, n) || !isFreePCB(pcbGrid[nx][ny])) {
+                    continue;
                 }
+                bool isDiagonal = (dx != 0 && dy != 0);
+                int v = cellToId(nx, ny, n);
+                weightMatrix[u][v] = isDiagonal ? 1.5 : 1.0;
             }
         }
     }

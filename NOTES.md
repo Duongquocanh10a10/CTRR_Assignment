@@ -1,93 +1,54 @@
 # NOTES — CO1007 Discrete Structure Assignment (A* Algorithms)
 
-This document records all hard constraints, design assumptions, and open questions identified during Phase 0 after reading `AGENT_PROMPT.md` and `DS__CO1007__SEM_261___Assignment___A_ (1).pdf`.
+This document records all hard constraints, design assumptions, and LMS CodeRunner clarifications confirmed during testing.
 
 ---
 
-## 1. Hard Constraints Summary
+## 1. Hard Constraints & LMS-Verified Details
 
 - **Language & Headers (R1):** C++11 or later. Submitted files (`submission/PathNode.*`, `submission/Algo.*`, `submission/main.cpp`) may ONLY include:
   `<iostream>`, `<fstream>`, `<string>`, `<cmath>`, `<vector>`, `<algorithm>`.
-  No `<queue>`, `<set>`, `<map>`, `<unordered_map>`, `<limits>`, `<climits>`, `<cstdlib>`, `<cstdio>`, `<utility>`, `<functional>`, `<memory>`.
-  Custom binary min-heap backed by `std::vector`; use `1e18` for infinity.
+  Custom binary min-heap backed by `std::vector`; `INF = 1e18`, `EPS = 1e-9`.
 - **Exact Signatures (R2):**
   - `PathNode* findMeshPath(double weightMatrix[100][100], int startNode, int goalNode);`
   - `PathNode* findAUVPath(double weightMatrix[100][100], int coords[100][3], int startPoint, int goalPoint, int mode);`
   - `PathNode* findProbabilisticPath(double distMatrix[100][100], double riskMatrix[100][100], int coords[100][2], int startPoint, int goalPoint, double lambda, int mode);`
   - `PathNode* findGamePath(int mapGrid[100][100], int m, int n, int startX, int startY, int goalX, int goalY, int mode);`
   - `PathNode* findPCBPath(int pcbGrid[100][100], int m, int n, int startX, int startY, int exitX, int exitY, double weightMatrix[100][100], int mode);`
-- **Common Struct (R3):**
-  `struct PathNode { std::string name; double f; double g; double h; PathNode* next; };` (exact fields, no extras).
-- **No `printPath` in submitted library files (R4):** LMS provides `printPath`. Only `main.cpp` (demo) may define a local `printPath`.
-- **Namespace hygiene (R5):** No `using namespace std;` in headers; use `std::` explicitly in `.h` and `.cpp`.
-- **Return & Edge-Case Semantics (R6):**
-  - Singly linked list ordered `start -> goal`.
-  - No path -> `nullptr`.
-  - `start == goal` (and valid/non-obstacle) -> single node (`g = 0`, `h = 0`, `f = 0`).
-  - Start or goal on an obstacle (or out of bounds) -> `nullptr`.
-  - Every node stores its final `g`, its `h`, and `f = g + h`.
-- **Floating-Point Comparison (R7):** Epsilon `EPS = 1e-9`.
-- **Single Shared Tie-Breaking Comparator (R8):** Smaller `f`, then smaller `h`, then smaller state/node index (isolated in one function for easy 1-line adjustment).
-- **Isolated Naming Helpers (R9):** One `formatName(...)` per task:
-  - Tasks 1–3: vertex index as string (`"0"`, `"1"`, ...).
-  - Task 4: `"Start"` for the first node, then exact direction labels (`Up`, `Down`, `Left`, `Right`, `Up-Left`, `Up-Right`, `Down-Left`, `Down-Right`).
-  - Task 5: `"(x,y)"`.
-- **Globals (R10):** Only `extern double g_lastPsafe;` (declared in `Algo.h`, defined in `Algo.cpp`). Reset at the start of every `findProbabilisticPath` call (`1.0` for single-node path, `0.0` if no path).
-- **Memory Management (R13):** Provide `void freePath(PathNode* head)` in `PathNode.h`/`PathNode.cpp`.
-- **Honesty & Admissibility (R11, R12):** All report numbers must come from real runs; never claim admissibility without proof, and explicitly note when a heuristic is non-admissible.
+- **Common Struct (LMS-Verified):**
+  LMS's hidden `printPath(PathNode*, bool)` accesses `head->pSafe`, so `PathNode` includes `double pSafe;` (initialized to `1.0` by default):
+  ```cpp
+  struct PathNode {
+      std::string name;
+      double f;
+      double g;
+      double h;
+      double pSafe;
+      PathNode* next;
+  };
+  ```
+- **No `printPath` in submitted library files (R4):** LMS provides `printPath`. Only `submission/main.cpp` defines a local demo copy.
+- **Namespace hygiene (R5):** No `using namespace std;` in headers; explicit `std::` everywhere.
+- **Single Shared Tie-Breaking Comparator (R8):** Smaller `f` (beyond `EPS`), then smaller `h` (beyond `EPS`), then smaller integer state index.
+- **Memory Management (R13):** `freePath(PathNode* head)` provided in `PathNode.h`/`PathNode.cpp`; verified 0 leaks under AddressSanitizer/LeakSanitizer.
 
 ---
 
-## 2. Assumptions (Isolated in Code for Easy Adjustment)
+## 2. Task-Specific LMS Clarifications & Assumptions
 
-| ID | Scope | Assumption | Isolation Strategy |
-|----|-------|------------|--------------------|
-| A1 | Tasks 1–3 | Node count is fixed at `MAX_NODES = 100`; matrices are zero-initialized; isolated nodes with no edges are harmless. | Named constant `MAX_NODES = 100`. |
-| A2 | Tasks 1–3 | Directed edge `u -> v` exists iff `matrix[u][v] > 0.0` (using the matrix as given). Self-loops (`u == v`) are ignored. | Helper `hasEdge(w)`. |
-| A3 | Task 1 | `degree(v)` = out-degree = count of `j != v` in row `v` where `weightMatrix[v][j] > 0.0`. | Single function `degreeOf(weightMatrix, v)`. |
-| A4 | Tasks 4–5 | Grid coordinates: `x` is row (`grid[x][y]`), `y` is column; `Up = x-1`, `Down = x+1`, `Left = y-1`, `Right = y+1`. | Single direction table (`DX[]`, `DY[]`, `DIR_NAMES[]`). |
-| A5 | Task 3 | Heuristic modes: `1` = 2D Manhattan, `2` = 2D Euclidean; invalid mode falls back to Mode 1. | Single heuristic helper `heuristicProbabilistic(...)`. |
-| A6 | Task 5 | `pcbGrid` values: `0` = free, `1` (non-zero) = obstacle. 4-directional movement. Cell `(x, y)` maps to node ID `x * n + y`. Requires `m > 0`, `n > 0`, and `m * n <= 100`; otherwise return `nullptr`. | Helper `cellToId(x, y, n)` and `isFreePCB(...)`. |
-| A7 | All tasks | Re-opening allowed: if a cheaper `g` (strictly less by `EPS`) is found for a state, update `best[state]` and push a new entry into the min-heap (lazy deletion on pop). Stop when the goal is popped from the heap. | Shared generic A* engine in `Algo.cpp`. |
+| Scope | Verified Rule / Assumption | Isolation Strategy |
+|-------|----------------------------|--------------------|
+| Tasks 1–3 (A1, A2) | Fixed `MAX_NODES = 100`, zero-initialized matrices; directed edge `u -> v` exists iff `matrix[u][v] > 0.0` and `u != v`. Out-of-bounds start/goal returns `nullptr`. | `MAX_NODES = 100`, `hasEdge(w)` |
+| Task 1 (Mesh) | `degree(v)` = out-degree (row count of `weightMatrix[v][j] > 0`, `j != v`). Step cost = `weightMatrix[u][v] + 0.1 * degree(v)`. **LMS heuristic:** `h(u) = d_BFS(u, goalNode) * w_min`, where `d_BFS` is computed via reverse BFS from `goalNode` (using `std::vector` as a queue) and `w_min = min_{(u,v) \in E} weightMatrix[u][v]`. Node name = vertex index (`"0"`, `"4"`, ...). | `degreeOf(...)`, `formatNameMesh(...)` |
+| Task 2 (AUV) | Step cost = `w(u,v) * (1.0 + |z_v - z_u| / 100.0)`. Modes: `1` = 3D Manhattan, `2` = 3D Euclidean, `3` = 3D Chebyshev (invalid falls back to Mode 1). **LMS node name:** `"(x,y,z)"` (no spaces). | `heuristicAUV(...)`, `formatNameAUV(...)` |
+| Task 3 (Probabilistic) | Step cost = `distMatrix[u][v] + lambda * riskMatrix[u][v]`. **LMS modes:** `1` = 2D Manhattan, `2` = 2D Euclidean, `3` = 2D Chebyshev (invalid falls back to Mode 1). **LMS node name:** `"(x,y)"` (no spaces). Cumulative `pSafe` is stored on every `PathNode` (`1.0` at start, multiplied by `1 - riskMatrix[u][v]` per edge) and final value in `g_lastPsafe`. | `heuristicProbabilistic(...)`, `formatNameProbabilistic(...)` |
+| Task 4 (Game Grid) | `x` = row, `y` = col; 8 directions (`Up`..`Down-Right`); `0` = flat (`1.0`), `2` = swamp (`2.0`), `1` = obstacle; diagonal `1.5x` with strict corner-cutting check on both cardinal neighbors. Modes: `1` = Manhattan, `2` = Chebyshev. **LMS output:** starts directly at the first movement action (omits `"Start"` when moves are taken; returns `"Start"` only if `start == goal`). | `DIR_DX/DY/NAMES`, `formatNameGame(...)` |
+| Task 5 (VLSI PCB) | `0` = free, `1` = obstacle; `m * n <= 100`. **LMS graph & movement:** 8-directional (`1.0` cardinal, `1.5` diagonal, no corner-cutting restriction) populated symmetrically in `weightMatrix`. Search state = `(cell, prevDir)` with `9` directions (`0..7` = 8 moves, `8` = None for start); bend penalty `B = 0.5` on direction change. Modes: `1` = Manhattan, `2` = Chebyshev. **LMS node name:** `"(x, y)"` (with space after comma). | `PCB_NUM_DIRS = 9`, `formatNamePCB(...)` |
+| All Tasks (A7) | Re-opening allowed via lazy deletion in `BinaryMinHeap`; stop when a goal state is popped. | Shared `runAStar<Adapter>` |
 
 ---
 
-## 3. Open Questions & Conservative Defaults
+## 3. Packaging
 
-These points are not explicitly specified in the PDF (`DS__CO1007__SEM_261___Assignment___A_ (1).pdf`) or have potential LMS-specific nuances. Each has a conservative default implemented so it can be updated in one place if the LMS FAQ or auto-tester clarifies it:
-
-1. **Task 1 — `degree(v)` on directed vs. undirected graphs:**
-   The PDF defines `degree(v)` as "number of active connections of target node `v`" without specifying out-degree vs. in-degree vs. undirected union.
-   - *Conservative default (A3):* Out-degree (row count of `weightMatrix[v][j] > 0`, `j != v`), isolated in `degreeOf(...)`. On symmetric undirected matrices this equals the undirected degree.
-
-2. **Task 1 — `h(n)` formula:**
-   The PDF only states "$h(n)$: Estimated minimum routing latency remaining to reach the destination node."
-   - *Conservative default (per `AGENT_PROMPT.md`):* `h(goal) = 0`, and for `n != goal`, `h(n) = minStep = min_{(u,v) \in E} (weightMatrix[u][v] + 0.1 * degree(v))` (or `0.0` if no edges exist). This is provably admissible and consistent because any non-empty path to the goal takes at least one edge of cost `>= minStep`.
-
-3. **Task 3 — Reporting `P_safe`:**
-   The PDF lists accumulated `P_safe` as part of the output, while `PathNode` has no `p_safe` field and `findProbabilisticPath` returns `PathNode*`.
-   - *Conservative default (R10):* Store it in `double g_lastPsafe` (declared `extern` in `Algo.h`, defined in `Algo.cpp`), reset at the start of every call (`1.0` if `start == goal`, `0.0` if no path).
-
-4. **Tasks 2–5 — Invalid `mode` parameter:**
-   The PDF does not specify behavior for out-of-range `mode` values.
-   - *Conservative default:* Fall back to Mode 1 (Manhattan) across Tasks 2, 3, 4, and 5.
-
-5. **Task 4 — Start node label & invalid/obstacle coordinates:**
-   The PDF does not specify the label for the start node in the direction-label list.
-   - *Conservative default (R9/R6):* First node is named `"Start"` via `formatName`; out-of-bounds or obstacle start/goal returns `nullptr`; `start == goal` (non-obstacle) returns a single node `("Start", f=0, g=0, h=0)`.
-
-6. **Task 5 — Populating `weightMatrix` when start/exit is an obstacle:**
-   When `m > 0`, `n > 0`, and `m * n <= 100`, if `start` or `exit` is on an obstacle, should `weightMatrix` still be zeroed and populated before returning `nullptr`?
-   - *Conservative default:* Yes — always perform the grid-to-graph population of the `m*n x m*n` block first (whenever `m, n` are valid and `m * n <= 100`), then validate start/exit and run A*.
-
-7. **Tasks 1–3 — Out-of-bounds vertex indices:**
-   What if `startNode`/`goalNode` or `startPoint`/`goalPoint` is outside `[0, 99]`?
-   - *Conservative default:* Return `nullptr` (and set `g_lastPsafe = 0.0` in Task 3).
-
-8. **Tie-breaking priority for LMS CodeRunner:**
-   PDF §4.2 notes: *"Any cases that require considering priority, refer to these test cases for the answers."*
-   - *Conservative default (R8):* Smaller `f`, then smaller `h`, then smaller node/state index, isolated in one comparator function so it can be tuned in one line once the LMS test cases open.
-
-9. **Student ID & Packaging:**
-   Final submission requires a folder `2410053/` containing `PathNode.h`, `PathNode.cpp`, `Algo.h`, `Algo.cpp`, `main.cpp`, and `2410053.pdf`, compressed as `2410053.rar`.
-   - *Confirmed by user:* Student ID = `2410053`. All conservative defaults above approved.
+- **Student ID:** `2410053`
+- Final submission archive: `2410053.rar` containing folder `2410053/` with `PathNode.h`, `PathNode.cpp`, `Algo.h`, `Algo.cpp`, `main.cpp`, and `2410053.pdf` (compiled from `report/main.tex`).

@@ -25,7 +25,7 @@ extract_section() {
                 }
                 if (index(title, m) > 0) {
                     printing = 1
-                    print banner
+                    print banne
                     print title
                     print closing
                     next
@@ -50,15 +50,18 @@ struct PathNode {
     double f;
     double g;
     double h;
+    double pSafe;
     PathNode* next;
 };
 
-PathNode* createPathNode(const std::string& name, double f, double g, double h, PathNode* next = nullptr) {
+PathNode* createPathNode(const std::string& name, double f, double g, double h,
+                         PathNode* next = nullptr, double pSafe = 1.0) {
     PathNode* node = new PathNode;
     node->name = name;
     node->f = f;
     node->g = g;
     node->h = h;
+    node->pSafe = pSafe;
     node->next = next;
     return node;
 }

@@ -43,6 +43,12 @@ double expectedH(int coords[100][3], int u, int goal, int mode) {
     return dx + dy + dz;
 }
 
+std::string fmt3D(int coords[100][3], int u) {
+    return "(" + std::to_string(coords[u][0]) + "," +
+           std::to_string(coords[u][1]) + "," +
+           std::to_string(coords[u][2]) + ")";
+}
+
 bool verifyAUVPath(PathNode* head,
                    double w[100][100],
                    int coords[100][3],
@@ -58,24 +64,50 @@ bool verifyAUVPath(PathNode* head,
         nodes.push_back(cur);
     }
 
-    if (std::stoi(nodes.front()->name) != startPoint) return false;
-    if (std::stoi(nodes.back()->name) != goalPoint) return false;
+    if (nodes.front()->name != fmt3D(coords, startPoint)) return false;
+    if (nodes.back()->name != fmt3D(coords, goalPoint)) return false;
     if (std::fabs(nodes.front()->g) > EPS) return false;
     if (std::fabs(nodes.back()->h) > EPS) return false;
 
-    double accumG = 0.0;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        int v = std::stoi(nodes[i]->name);
-        double hExp = expectedH(coords, v, goalPoint, effMode);
-        if (std::fabs(nodes[i]->h - hExp) > EPS) return false;
         if (std::fabs(nodes[i]->f - (nodes[i]->g + nodes[i]->h)) > EPS) return false;
+    }
 
-        if (i > 0) {
-            int u = std::stoi(nodes[i - 1]->name);
-            if (u == v || w[u][v] <= 0.0) return false;
-            double dz = std::fabs(static_cast<double>(coords[v][2] - coords[u][2]));
-            accumG += w[u][v] * (1.0 + dz / 100.0);
-            if (std::fabs(nodes[i]->g - accumG) > EPS) return false;
+    // Reconstruct a valid vertex sequence matching each node's formatted coordinate & step cost.
+    std::vector<int> curCandidates = {startPoint};
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        std::vector<int> validAtI;
+        for (int u : curCandidates) {
+            if (nodes[i]->name != fmt3D(coords, u)) continue;
+            double hExp = expectedH(coords, u, goalPoint, effMode);
+            if (std::fabs(nodes[i]->h - hExp) <= EPS) {
+                validAtI.push_back(u);
+            }
+        }
+        if (validAtI.empty()) return false;
+        if (i + 1 < nodes.size()) {
+            std::vector<int> nextCandidates;
+            for (int u : validAtI) {
+                for (int v = 0; v < 100; ++v) {
+                    if (v != u && w[u][v] > 0.0 && nodes[i + 1]->name == fmt3D(coords, v)) {
+                        double dz = std::fabs(static_cast<double>(coords[v][2] - coords[u][2]));
+                        double expectedNextG = nodes[i]->g + w[u][v] * (1.0 + dz / 100.0);
+                        if (std::fabs(nodes[i + 1]->g - expectedNextG) <= EPS) {
+                            nextCandidates.push_back(v);
+                        }
+                    }
+                }
+            }
+            std::sort(nextCandidates.begin(), nextCandidates.end());
+            nextCandidates.erase(std::unique(nextCandidates.begin(), nextCandidates.end()),
+                                 nextCandidates.end());
+            curCandidates = nextCandidates;
+        } else {
+            bool reachesGoal = false;
+            for (int u : validAtI) {
+                if (u == goalPoint) reachesGoal = true;
+            }
+            if (!reachesGoal) return false;
         }
     }
 
@@ -95,7 +127,7 @@ void testEdgeCases() {
         PathNode* p = findAUVPath(w, c, 4, 4, 2);
         check(p != nullptr, "start == goal returns non-null");
         if (p != nullptr) {
-            check(p->name == "4" && std::fabs(p->g) < EPS && std::fabs(p->h) < EPS &&
+            check(p->name == "(10,20,50)" && std::fabs(p->g) < EPS && std::fabs(p->h) < EPS &&
                       std::fabs(p->f) < EPS && p->next == nullptr,
                   "start == goal single node with f=g=h=0");
             freePath(p);

@@ -108,23 +108,39 @@ void reportTask1() {
     w[2][4] = 1.6; w[3][4] = 1.5;
 
     int deg[100] = {0};
+    int distBFS[100];
     for (int u = 0; u < 6; ++u) {
+        distBFS[u] = -1;
         for (int v = 0; v < 6; ++v) {
             if (u != v && w[u][v] > 0.0) ++deg[u];
         }
         std::cout << "  deg(" << u << ") = " << deg[u] << "\n";
     }
-    double minStep = INF;
+    std::vector<int> q = {4};
+    distBFS[4] = 0;
+    for (std::size_t qh = 0; qh < q.size(); ++qh) {
+        int curr = q[qh];
+        for (int u = 0; u < 6; ++u) {
+            if (u != curr && distBFS[u] == -1 && w[u][curr] > 0.0) {
+                distBFS[u] = distBFS[curr] + 1;
+                q.push_back(u);
+            }
+        }
+    }
+    double wMin = INF;
     for (int u = 0; u < 6; ++u)
         for (int v = 0; v < 6; ++v)
             if (u != v && w[u][v] > 0.0)
-                minStep = std::min(minStep, w[u][v] + 0.1 * deg[v]);
-    std::cout << "  minStep = " << minStep << "\n";
+                wMin = std::min(wMin, w[u][v]);
+    std::cout << "  w_min = " << wMin << "\n";
+    for (int u = 0; u < 6; ++u) {
+        std::cout << "  d_BFS(" << u << ", 4) = " << distBFS[u] << "\n";
+    }
 
     traceAStar(
         6, 0,
         [](int s) { return s == 4; },
-        [&](int s) { return (s == 4) ? 0.0 : minStep; },
+        [&](int s) { return (s == 4) ? 0.0 : (distBFS[s] < 0 ? INF : distBFS[s] * wMin); },
         [&](int u, const std::function<void(int, double)>& visit) {
             for (int v = 0; v < 6; ++v)
                 if (v != u && w[u][v] > 0.0)

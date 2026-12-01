@@ -55,38 +55,38 @@ bool verifyGamePath(PathNode* head,
     if (head == nullptr) return false;
     int effMode = (mode == 1 || mode == 2) ? mode : 1;
 
-    if (head->name != "Start") return false;
-    if (std::fabs(head->g) > EPS) return false;
+    // Special case: start == goal returns single "Start" node with f=g=h=0.
+    if (startX == goalX && startY == goalY) {
+        if (head->name != "Start" || head->next != nullptr) return false;
+        if (std::fabs(head->g) > EPS || std::fabs(head->h) > EPS || std::fabs(head->f) > EPS) return false;
+        outTotalG = 0.0;
+        return true;
+    }
 
+    // Per LMS Task 4 format, the list starts directly at the first movement action.
     int x = startX, y = startY;
     double accumG = 0.0;
 
-    PathNode* cur = head;
-    bool first = true;
-    while (cur != nullptr) {
-        if (!first) {
-            int dx = 0, dy = 0;
-            if (!dirLabelToDelta(cur->name, dx, dy)) return false;
-            int nx = x + dx;
-            int ny = y + dy;
-            if (nx < 0 || nx >= m || ny < 0 || ny >= n) return false;
-            if (mapGrid[nx][ny] == 1) return false;
-            bool diag = (dx != 0 && dy != 0);
-            if (diag) {
-                if (mapGrid[x + dx][y] == 1 || mapGrid[x][y + dy] == 1) return false;
-            }
-            double base = (mapGrid[nx][ny] == 2) ? 2.0 : 1.0;
-            accumG += diag ? base * 1.5 : base;
-            x = nx;
-            y = ny;
+    for (PathNode* cur = head; cur != nullptr; cur = cur->next) {
+        int dx = 0, dy = 0;
+        if (!dirLabelToDelta(cur->name, dx, dy)) return false;
+        int nx = x + dx;
+        int ny = y + dy;
+        if (nx < 0 || nx >= m || ny < 0 || ny >= n) return false;
+        if (mapGrid[nx][ny] == 1) return false;
+        bool diag = (dx != 0 && dy != 0);
+        if (diag) {
+            if (mapGrid[x + dx][y] == 1 || mapGrid[x][y + dy] == 1) return false;
         }
+        double base = (mapGrid[nx][ny] == 2) ? 2.0 : 1.0;
+        accumG += diag ? base * 1.5 : base;
+        x = nx;
+        y = ny;
+
         double hExp = expectedH(x, y, goalX, goalY, effMode);
         if (std::fabs(cur->g - accumG) > EPS) return false;
         if (std::fabs(cur->h - hExp) > EPS) return false;
         if (std::fabs(cur->f - (cur->g + cur->h)) > EPS) return false;
-
-        first = false;
-        cur = cur->next;
     }
 
     if (x != goalX || y != goalY) return false;
@@ -151,8 +151,8 @@ void testEdgeCases() {
         double totalG = -1.0;
         check(verifyGamePath(p, grid, 2, 2, 0, 0, 1, 1, 2, totalG), "open diagonal valid");
         check(std::fabs(totalG - 1.5) < EPS, "open diagonal costs 1.5");
-        if (p != nullptr && p->next != nullptr) {
-            check(p->next->name == "Down-Right", "open diagonal label is Down-Right");
+        if (p != nullptr) {
+            check(p->name == "Down-Right", "open diagonal first label is Down-Right");
         }
         freePath(p);
     }

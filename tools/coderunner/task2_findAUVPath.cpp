@@ -8,15 +8,18 @@ struct PathNode {
     double f;
     double g;
     double h;
+    double pSafe;
     PathNode* next;
 };
 
-PathNode* createPathNode(const std::string& name, double f, double g, double h, PathNode* next = nullptr) {
+PathNode* createPathNode(const std::string& name, double f, double g, double h,
+                         PathNode* next = nullptr, double pSafe = 1.0) {
     PathNode* node = new PathNode;
     node->name = name;
     node->f = f;
     node->g = g;
     node->h = h;
+    node->pSafe = pSafe;
     node->next = next;
     return node;
 }
@@ -29,7 +32,7 @@ void freePath(PathNode* head) {
     }
 }
 
-// ============================================================================
+
 // SHARED ENGINE (Constants, Min-Heap, Tie-Breaking Comparator, Generic A*)
 // ============================================================================
 namespace {
@@ -213,13 +216,15 @@ PathNode* runAStar(int numStates,
     return head;
 }
 
-// ============================================================================
+
 // TASK 2 HELPERS: AUV Submarine Navigation in 3D Space
 // ============================================================================
 
-// R9: Isolated naming helper for Task 2.
-std::string formatNameAUV(int node) {
-    return std::to_string(node);
+// R9: Isolated naming helper for Task 2 — LMS format "(x,y,z)".
+std::string formatNameAUV(int coords[100][3], int node) {
+    return "(" + std::to_string(coords[node][0]) + "," +
+           std::to_string(coords[node][1]) + "," +
+           std::to_string(coords[node][2]) + ")";
 }
 
 // 3D spatial heuristic for Task 2.
@@ -266,13 +271,13 @@ struct AUVAdapter {
     }
 
     std::string formatName(int state, int /*prevState*/) const {
-        return formatNameAUV(state);
+        return formatNameAUV(coords, state);
     }
 };
 
 } // namespace
 
-// ============================================================================
+
 // TASK 2: AUV Submarine Navigation in 3D Space
 // ============================================================================
 PathNode* findAUVPath(double weightMatrix[100][100], int coords[100][3],

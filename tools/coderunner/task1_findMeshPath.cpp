@@ -8,15 +8,18 @@ struct PathNode {
     double f;
     double g;
     double h;
+    double pSafe;
     PathNode* next;
 };
 
-PathNode* createPathNode(const std::string& name, double f, double g, double h, PathNode* next = nullptr) {
+PathNode* createPathNode(const std::string& name, double f, double g, double h,
+                         PathNode* next = nullptr, double pSafe = 1.0) {
     PathNode* node = new PathNode;
     node->name = name;
     node->f = f;
     node->g = g;
     node->h = h;
+    node->pSafe = pSafe;
     node->next = next;
     return node;
 }
@@ -29,7 +32,7 @@ void freePath(PathNode* head) {
     }
 }
 
-// ============================================================================
+
 // SHARED ENGINE (Constants, Min-Heap, Tie-Breaking Comparator, Generic A*)
 // ============================================================================
 namespace {
@@ -213,7 +216,7 @@ PathNode* runAStar(int numStates,
     return head;
 }
 
-// ============================================================================
+
 // TASK 1 HELPERS: Mesh Network Packet Routing with Congestion Penalty
 // ============================================================================
 
@@ -238,15 +241,23 @@ struct MeshAdapter {
     double (*weightMatrix)[100];
     int goalNode;
     int degrees[MAX_NODES];
-    double minStep;
+    int distBFS[MAX_NODES];
+    double wMin;
 
     bool isGoal(int state) const {
         return state == goalNode;
     }
 
-    // Admissible & consistent heuristic: 0 at goal, minimum single-step cost elsewhere.
+    // Admissible & consistent reverse-BFS minimum-hop lower-bound heuristic:
+    // h(u) = d_BFS(u, goalNode) * w_min.
     double heuristic(int state) const {
-        return (state == goalNode) ? 0.0 : minStep;
+        if (state == goalNode) {
+            return 0.0;
+        }
+        if (distBFS[state] < 0) {
+            return INF;
+        }
+        return static_cast<double>(distBFS[state]) * wMin;
     }
 
     template <typename Callback>
@@ -267,7 +278,7 @@ struct MeshAdapter {
 
 } // namespace
 
-// ============================================================================
+
 // TASK 1: Mesh Network Packet Routing with Congestion Penalty
 // ============================================================================
 PathNode* findMeshPath(double weightMatrix[100][100], int startNode, int goalNode) {
@@ -279,26 +290,47 @@ PathNode* findMeshPath(double weightMatrix[100][100], int startNode, int goalNod
     adapter.weightMatrix = weightMatrix;
     adapter.goalNode = goalNode;
 
-    // Precompute node degrees once (O(V^2)).
+    // Precompute node degrees once (O(V^2)) and initialize distBFS.
     for (int v = 0; v < MAX_NODES; ++v) {
         adapter.degrees[v] = degreeOf(weightMatrix, v);
+        adapter.distBFS[v] = -1;
     }
 
-    // Precompute minimum possible single-edge cost across the entire graph.
-    double minStep = INF;
+    // Reverse BFS from goalNode to compute minimum hop distance d_BFS(u, goalNode).
+    // Uses std::vector with a head index as a FIFO queue (R1: <queue> is forbidden).
+    std::vector<int> bfsQueue;
+    bfsQueue.reserve(MAX_NODES);
+    adapter.distBFS[goalNode] = 0;
+    bfsQueue.push_back(goalNode);
+    for (std::size_t qHead = 0; qHead < bfsQueue.size(); ++qHead) {
+        int curr = bfsQueue[qHead];
+        for (int u = 0; u < MAX_NODES; ++u) {
+            if (u != curr && adapter.distBFS[u] == -1 && hasEdge(weightMatrix[u][curr])) {
+                adapter.distBFS[u] = adapter.distBFS[curr] + 1;
+                bfsQueue.push_back(u);
+            }
+        }
+    }
+
+    // If startNode cannot reach goalNode in the graph, no path exists.
+    if (adapter.distBFS[startNode] == -1) {
+        return nullptr;
+    }
+
+    // Precompute w_min = minimum positive base edge weight across the graph (per LMS spec).
+    double wMin = INF;
     bool foundAnyEdge = false;
     for (int u = 0; u < MAX_NODES; ++u) {
         for (int v = 0; v < MAX_NODES; ++v) {
             if (u != v && hasEdge(weightMatrix[u][v])) {
-                double stepCost = weightMatrix[u][v] + 0.1 * static_cast<double>(adapter.degrees[v]);
-                if (stepCost < minStep) {
-                    minStep = stepCost;
+                if (weightMatrix[u][v] < wMin) {
+                    wMin = weightMatrix[u][v];
                 }
                 foundAnyEdge = true;
             }
         }
     }
-    adapter.minStep = foundAnyEdge ? minStep : 0.0;
+    adapter.wMin = foundAnyEdge ? wMin : 0.0;
 
     return runAStar(MAX_NODES, startNode, adapter);
 }

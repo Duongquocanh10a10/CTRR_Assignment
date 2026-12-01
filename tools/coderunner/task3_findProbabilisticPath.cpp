@@ -8,15 +8,18 @@ struct PathNode {
     double f;
     double g;
     double h;
+    double pSafe;
     PathNode* next;
 };
 
-PathNode* createPathNode(const std::string& name, double f, double g, double h, PathNode* next = nullptr) {
+PathNode* createPathNode(const std::string& name, double f, double g, double h,
+                         PathNode* next = nullptr, double pSafe = 1.0) {
     PathNode* node = new PathNode;
     node->name = name;
     node->f = f;
     node->g = g;
     node->h = h;
+    node->pSafe = pSafe;
     node->next = next;
     return node;
 }
@@ -29,7 +32,7 @@ void freePath(PathNode* head) {
     }
 }
 
-// ============================================================================
+
 // SHARED ENGINE (Constants, Min-Heap, Tie-Breaking Comparator, Generic A*)
 // ============================================================================
 namespace {
@@ -213,23 +216,27 @@ PathNode* runAStar(int numStates,
     return head;
 }
 
-// ============================================================================
+
 // TASK 3 HELPERS: Probabilistic Pathfinding under Hazard Risk
 // ============================================================================
 
-// R9: Isolated naming helper for Task 3.
-std::string formatNameProbabilistic(int node) {
-    return std::to_string(node);
+// R9: Isolated naming helper for Task 3 — LMS format "(x,y)".
+std::string formatNameProbabilistic(int coords[100][2], int node) {
+    return "(" + std::to_string(coords[node][0]) + "," +
+           std::to_string(coords[node][1]) + ")";
 }
 
 // A5: 2D spatial heuristic for Task 3.
-// Mode 1: Manhattan, Mode 2: Euclidean. Invalid falls back to Mode 1.
+// Mode 1: Manhattan, Mode 2: Euclidean, Mode 3: Chebyshev. Invalid falls back to Mode 1.
 double heuristicProbabilistic(int coords[100][2], int node, int goal, int mode) {
     double dx = std::fabs(static_cast<double>(coords[node][0] - coords[goal][0]));
     double dy = std::fabs(static_cast<double>(coords[node][1] - coords[goal][1]));
 
     if (mode == 2) {
         return std::sqrt(dx * dx + dy * dy);
+    }
+    if (mode == 3) {
+        return std::max(dx, dy);
     }
     // Mode 1 (and fallback): 2D Manhattan.
     return dx + dy;
@@ -263,7 +270,7 @@ struct ProbabilisticAdapter {
     }
 
     std::string formatName(int state, int /*prevState*/) const {
-        return formatNameProbabilistic(state);
+        return formatNameProbabilistic(coords, state);
     }
 };
 
@@ -271,7 +278,7 @@ struct ProbabilisticAdapter {
 
 double g_lastPsafe = 0.0;
 
-// ============================================================================
+
 // TASK 3: Probabilistic Pathfinding under Hazard Risk
 // ============================================================================
 PathNode* findProbabilisticPath(double distMatrix[100][100],
@@ -290,7 +297,7 @@ PathNode* findProbabilisticPath(double distMatrix[100][100],
     adapter.coords = coords;
     adapter.goalPoint = goalPoint;
     adapter.lambda = lambda;
-    adapter.mode = (mode == 1 || mode == 2) ? mode : 1;
+    adapter.mode = (mode == 1 || mode == 2 || mode == 3) ? mode : 1;
 
     std::vector<int> pathStates;
     PathNode* path = runAStar(MAX_NODES, startPoint, adapter, &pathStates);
@@ -299,12 +306,17 @@ PathNode* findProbabilisticPath(double distMatrix[100][100],
         return nullptr;
     }
 
-    // Independent survival probability along the returned path (1.0 for single-node path).
+    // Independent cumulative survival probability along the returned path
+    // (1.0 at start node, multiplied by (1 - riskMatrix[u][v]) at each edge).
     double pSafe = 1.0;
-    for (std::size_t i = 1; i < pathStates.size(); ++i) {
-        int u = pathStates[i - 1];
-        int v = pathStates[i];
-        pSafe *= (1.0 - riskMatrix[u][v]);
+    PathNode* cur = path;
+    for (std::size_t i = 0; i < pathStates.size() && cur != nullptr; ++i, cur = cur->next) {
+        if (i > 0) {
+            int u = pathStates[i - 1];
+            int v = pathStates[i];
+            pSafe *= (1.0 - riskMatrix[u][v]);
+        }
+        cur->pSafe = pSafe;
     }
     g_lastPsafe = pSafe;
 

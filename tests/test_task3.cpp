@@ -37,7 +37,12 @@ double expectedH(int coords[100][2], int u, int goal, int mode) {
     double dx = std::fabs(static_cast<double>(coords[u][0] - coords[goal][0]));
     double dy = std::fabs(static_cast<double>(coords[u][1] - coords[goal][1]));
     if (mode == 2) return std::sqrt(dx * dx + dy * dy);
+    if (mode == 3) return std::max(dx, dy);
     return dx + dy;
+}
+
+std::string fmt2D(int coords[100][2], int u) {
+    return "(" + std::to_string(coords[u][0]) + "," + std::to_string(coords[u][1]) + ")";
 }
 
 bool verifyProbPath(PathNode* head,
@@ -51,37 +56,63 @@ bool verifyProbPath(PathNode* head,
                     double& outTotalG,
                     double& outExpectedPsafe) {
     if (head == nullptr) return false;
-    int effMode = (mode == 1 || mode == 2) ? mode : 1;
+    int effMode = (mode == 1 || mode == 2 || mode == 3) ? mode : 1;
 
     std::vector<PathNode*> nodes;
     for (PathNode* cur = head; cur != nullptr; cur = cur->next) {
         nodes.push_back(cur);
     }
 
-    if (std::stoi(nodes.front()->name) != startPoint) return false;
-    if (std::stoi(nodes.back()->name) != goalPoint) return false;
+    if (nodes.front()->name != fmt2D(coords, startPoint)) return false;
+    if (nodes.back()->name != fmt2D(coords, goalPoint)) return false;
     if (std::fabs(nodes.front()->g) > EPS) return false;
+    if (std::fabs(nodes.front()->pSafe - 1.0) > EPS) return false;
     if (std::fabs(nodes.back()->h) > EPS) return false;
 
-    double accumG = 0.0;
-    double pSafe = 1.0;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        int v = std::stoi(nodes[i]->name);
-        double hExp = expectedH(coords, v, goalPoint, effMode);
-        if (std::fabs(nodes[i]->h - hExp) > EPS) return false;
         if (std::fabs(nodes[i]->f - (nodes[i]->g + nodes[i]->h)) > EPS) return false;
+    }
 
-        if (i > 0) {
-            int u = std::stoi(nodes[i - 1]->name);
-            if (u == v || distM[u][v] <= 0.0) return false;
-            accumG += distM[u][v] + lambda * riskM[u][v];
-            pSafe *= (1.0 - riskM[u][v]);
-            if (std::fabs(nodes[i]->g - accumG) > EPS) return false;
+    std::vector<int> curCandidates = {startPoint};
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        std::vector<int> validAtI;
+        for (int u : curCandidates) {
+            if (nodes[i]->name != fmt2D(coords, u)) continue;
+            double hExp = expectedH(coords, u, goalPoint, effMode);
+            if (std::fabs(nodes[i]->h - hExp) <= EPS) {
+                validAtI.push_back(u);
+            }
+        }
+        if (validAtI.empty()) return false;
+        if (i + 1 < nodes.size()) {
+            std::vector<int> nextCandidates;
+            for (int u : validAtI) {
+                for (int v = 0; v < 100; ++v) {
+                    if (v != u && distM[u][v] > 0.0 && nodes[i + 1]->name == fmt2D(coords, v)) {
+                        double expG = nodes[i]->g + distM[u][v] + lambda * riskM[u][v];
+                        double expP = nodes[i]->pSafe * (1.0 - riskM[u][v]);
+                        if (std::fabs(nodes[i + 1]->g - expG) <= EPS &&
+                            std::fabs(nodes[i + 1]->pSafe - expP) <= EPS) {
+                            nextCandidates.push_back(v);
+                        }
+                    }
+                }
+            }
+            std::sort(nextCandidates.begin(), nextCandidates.end());
+            nextCandidates.erase(std::unique(nextCandidates.begin(), nextCandidates.end()),
+                                 nextCandidates.end());
+            curCandidates = nextCandidates;
+        } else {
+            bool reachesGoal = false;
+            for (int u : validAtI) {
+                if (u == goalPoint) reachesGoal = true;
+            }
+            if (!reachesGoal) return false;
         }
     }
 
     outTotalG = nodes.back()->g;
-    outExpectedPsafe = pSafe;
+    outExpectedPsafe = nodes.back()->pSafe;
     return true;
 }
 
@@ -99,9 +130,9 @@ void testEdgeCasesAndLambdaTradeoff() {
         check(p != nullptr, "start == goal returns non-null");
         check(std::fabs(g_lastPsafe - 1.0) < EPS, "start == goal sets g_lastPsafe = 1.0");
         if (p != nullptr) {
-            check(p->name == "7" && std::fabs(p->g) < EPS && std::fabs(p->h) < EPS &&
-                      std::fabs(p->f) < EPS && p->next == nullptr,
-                  "start == goal single node with f=g=h=0");
+            check(p->name == "(0,0)" && std::fabs(p->g) < EPS && std::fabs(p->h) < EPS &&
+                      std::fabs(p->f) < EPS && std::fabs(p->pSafe - 1.0) < EPS && p->next == nullptr,
+                  "start == goal single node with f=g=h=0, pSafe=1");
             freePath(p);
         }
     }
@@ -215,7 +246,7 @@ void testRandomAgainstReference() {
 
     // Part A: Admissible instances (distMatrix[u][v] >= 2D Manhattan(u,v), lambda >= 0)
     int admissibleTotal = 60;
-    int matched[3] = {0, 0, 0};
+    int matched[4] = {0, 0, 0, 0};
 
     for (int tc = 0; tc < admissibleTotal; ++tc) {
         zeroMatrix(distM);
@@ -242,7 +273,7 @@ void testRandomAgainstReference() {
         int g = static_cast<int>(rng() % n);
         RefResult ref = refProbabilisticDijkstra(distM, riskM, s, g, lambda);
 
-        for (int mode = 1; mode <= 2; ++mode) {
+        for (int mode = 1; mode <= 3; ++mode) {
             PathNode* p = findProbabilisticPath(distM, riskM, coords, s, g, lambda, mode);
             if (!ref.found) {
                 check(p == nullptr && std::fabs(g_lastPsafe) < EPS,
@@ -263,12 +294,13 @@ void testRandomAgainstReference() {
 
     std::cout << "Admissible Task 3 instances matched reference Dijkstra: "
               << "Mode1=" << matched[1] << "/" << admissibleTotal
-              << ", Mode2=" << matched[2] << "/" << admissibleTotal << "\n";
+              << ", Mode2=" << matched[2] << "/" << admissibleTotal
+              << ", Mode3=" << matched[3] << "/" << admissibleTotal << "\n";
 
     // Part B: General (potentially non-admissible) instances — record optimality gap
     int generalTotal = 60;
-    int suboptCount[3] = {0, 0, 0};
-    double maxGap[3] = {0.0, 0.0, 0.0};
+    int suboptCount[4] = {0, 0, 0, 0};
+    double maxGap[4] = {0.0, 0.0, 0.0, 0.0};
 
     for (int tc = 0; tc < generalTotal; ++tc) {
         zeroMatrix(distM);
@@ -294,7 +326,7 @@ void testRandomAgainstReference() {
         int g = static_cast<int>(rng() % n);
         RefResult ref = refProbabilisticDijkstra(distM, riskM, s, g, lambda);
 
-        for (int mode = 1; mode <= 2; ++mode) {
+        for (int mode = 1; mode <= 3; ++mode) {
             PathNode* p = findProbabilisticPath(distM, riskM, coords, s, g, lambda, mode);
             if (!ref.found) {
                 check(p == nullptr && std::fabs(g_lastPsafe) < EPS, "general Prob unreachable");
@@ -316,7 +348,8 @@ void testRandomAgainstReference() {
     std::cout << std::fixed << std::setprecision(4)
               << "General (non-admissible) Task 3 gaps over " << generalTotal << " instances:\n"
               << "  Mode 1 (Manhattan):  " << suboptCount[1] << " suboptimal, maxGap=" << maxGap[1] << "\n"
-              << "  Mode 2 (Euclidean):  " << suboptCount[2] << " suboptimal, maxGap=" << maxGap[2] << "\n";
+              << "  Mode 2 (Euclidean):  " << suboptCount[2] << " suboptimal, maxGap=" << maxGap[2] << "\n"
+              << "  Mode 3 (Chebyshev):  " << suboptCount[3] << " suboptimal, maxGap=" << maxGap[3] << "\n";
 }
 
 } // namespace

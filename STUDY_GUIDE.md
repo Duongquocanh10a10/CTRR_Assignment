@@ -1,15 +1,17 @@
 # STUDY GUIDE — CO1007 Discrete Structure Assignment (A* Algorithms)
 
-This guide summarizes the shared A* architecture, each task's algorithm and invariants, and likely oral-exam questions with clear answers so you can explain every line of code confidently.
+This guide summarizes the shared A* architecture, each task's algorithm and invariants (fully synced with the LMS-verified implementation), and likely oral-exam questions with clear answers.
 
 ---
 
 ## 0. Shared Engine (`PathNode.*` and top of `Algo.cpp`)
 
-- **Data structure:** `PathNode { std::string name; double f; double g; double h; PathNode* next; }`.
+- **Data structure:**
+  `PathNode { std::string name; double f; double g; double h; double pSafe; PathNode* next; }`
+  (`pSafe` defaults to `1.0` and stores cumulative survival probability in Task 3, matching LMS's `printPath(PathNode*, bool)`).
 - **Why a custom binary min-heap?** LMS CodeRunner only allows `<iostream>`, `<fstream>`, `<string>`, `<cmath>`, `<vector>`, `<algorithm>` — `<queue>` is forbidden. `BinaryMinHeap` stores `HeapEntry {f, g, h, state}` in a `std::vector` with `siftUp` / `siftDown` in $O(\log N)$ time.
-- **Why lazy deletion?** Binary heaps don't support $O(\log N)$ `decrease-key` without an index map. Instead, whenever we find a cheaper `g` (`tentativeG < bestG[nextState] - EPS`), we push a new entry and later skip any popped entry whose `cur.g > bestG[cur.state] + EPS`.
-- **Tie-breaking comparator (`isHigherPriority`):** Smaller `f` (beyond `EPS = 1e-9`), then smaller `h`, then smaller `state` index. Isolated in ONE function so it can be changed in 1 line if LMS test cases use a different priority.
+- **Why lazy deletion?** Binary heaps don't support $O(\log N)$ `decrease-key` without an index map. Whenever a strictly cheaper `g` (`tentativeG < bestG[nextState] - EPS`) is found, we push a fresh entry and skip any popped entry whose `cur.g > bestG[cur.state] + EPS`.
+- **Tie-breaking comparator (`isHigherPriority`):** Smaller `f` (beyond `EPS = 1e-9`), then smaller `h`, then smaller `state` index.
 
 ---
 
@@ -17,95 +19,99 @@ This guide summarizes the shared A* architecture, each task's algorithm and inva
 
 - **Algorithm:**
   1. Precompute `degrees[v] = degreeOf(weightMatrix, v)` (out-degree: count of `j != v` with `weightMatrix[v][j] > 0`).
-  2. Precompute `minStep` = minimum of `weightMatrix[u][v] + 0.1 * degrees[v]` over all edges `u -> v` (`0.0` if no edges).
-  3. Run `runAStar` with step cost `weightMatrix[u][v] + 0.1 * degrees[v]` and heuristic `h(n) = (n == goal ? 0.0 : minStep)`.
+  2. Run **reverse BFS** from `goalNode` (using `std::vector<int>` with a `qHead` index as a FIFO queue, since `<queue>` is forbidden) to compute the minimum hop distance `d_BFS(u, goalNode)` for every node `u`. If `d_BFS[startNode] == -1`, return `nullptr`.
+  3. Precompute `w_min` = minimum positive base edge weight `weightMatrix[u][v]` over all edges `u -> v` (`u != v`).
+  4. Run `runAStar` with step cost `weightMatrix[u][v] + 0.1 * degrees[v]` and heuristic `h(u) = d_BFS(u, goalNode) * w_min` (`0.0` at goal).
+  5. Node names: vertex index (`"0"`, `"4"`, ...).
 - **Key invariants:**
   - Congestion penalty applies to the **target** node `v`, never the start node (`g(start) = 0`).
-  - `h(n)` is both **admissible** (any non-empty path takes at least 1 edge of cost $\ge \text{minStep}$) and **consistent** ($h(u) \le c(u,v) + h(v)$ for every edge).
+  - `h(u) = d_BFS(u, goal) * w_min` is both **admissible** and **consistent**: every edge costs `weightMatrix[u][v] + 0.1 * degree(v) >= w_min`, and `d_BFS(u, goal) <= d_BFS(v, goal) + 1`, so `h(u) - h(v) <= w_min <= c(u, v)`.
 - **Likely oral-exam questions:**
-  1. *Q: Why is `h(n) = minStep` admissible when we have no coordinates?*
-     **A:** If $n \neq \text{goal}$, any path from $n$ to $\text{goal}$ must traverse at least one edge $(u,v)$, and every edge costs at least `minStep`. Thus $h(n) = \text{minStep} \le h^*(n)$. At the goal, $h(\text{goal}) = 0 = h^*(\text{goal})$.
-  2. *Q: Why did you precompute `degrees[]` instead of recomputing inside `forEachNeighbor`?*
-     **A:** Precomputing takes $O(V^2)$ once. Recomputing inside the neighbor loop would add an extra $O(V)$ scan per relaxed edge, making the search $O(V^3)$ instead of $O((V + E)\log V)$.
-  3. *Q: What happens if a graph is undirected vs. directed for `degree(v)`?*
-     **A:** On an undirected (symmetric) adjacency matrix, row count (out-degree) equals column count (in-degree) equals the undirected degree. Isolating `degreeOf` in one function lets us swap the definition cleanly if needed.
+  1. *Q: Why is `h(u) = d_BFS(u, goal) * w_min` admissible and consistent?*
+     **A:** Any path from `u` to `goal` has at least `d_BFS(u, goal)` edges, and every edge has effective cost `weightMatrix[a][b] + 0.1 * deg(b) >= w_min`, so `h(u) <= h*(u)`. For any edge `(u, v)`, `d_BFS(u, goal) <= d_BFS(v, goal) + 1`, giving `h(u) <= w_min + h(v) <= c(u, v) + h(v)`.
+  2. *Q: How did you implement reverse BFS without `<queue>`?*
+     **A:** Using a `std::vector<int> bfsQueue` and an integer read cursor `qHead` that increments from `0` to `bfsQueue.size()`. We traverse edges backwards: from popped node `curr`, we check all `u` with `weightMatrix[u][curr] > 0`.
+  3. *Q: Why is reverse BFS better than a constant 1-hop lower bound?*
+     **A:** It multiplies `w_min` by the exact minimum hop count remaining, giving a much tighter admissible lower bound that prunes far more nodes.
 
 ---
 
 ## 2. Task 2 — AUV Submarine Navigation in 3D (`findAUVPath`)
 
 - **Algorithm:**
-  - Step cost `u -> v`: `weightMatrix[u][v] * (1.0 + fabs(z_v - z_u) / 100.0)` using `double` division (not integer division!).
+  - Step cost `u -> v`: `weightMatrix[u][v] * (1.0 + fabs(z_v - z_u) / 100.0)` using floating-point division.
   - Heuristic `h(n)` to `goalPoint`: Mode 1 = 3D Manhattan, Mode 2 = 3D Euclidean, Mode 3 = 3D Chebyshev (invalid mode falls back to Mode 1).
+  - Node names: `"(x,y,z)"` (no spaces).
 - **Key invariants:**
   - Always $h_{\text{Chebyshev}} \le h_{\text{Euclidean}} \le h_{\text{Manhattan}}$.
-  - **Not unconditionally admissible:** Edge weights `w(u,v)` are arbitrary energy costs, not guaranteed to be $\ge$ spatial distance.
+  - **Not unconditionally admissible:** Edge weights `w(u,v)` are arbitrary energy costs, not guaranteed to lower-bound 3D spatial distance.
 - **Likely oral-exam questions:**
   1. *Q: Why must we cast `coords[v][2] - coords[u][2]` to `double` before dividing by `100.0`?*
-     **A:** `coords` is `int[100][3]`. Dividing an `int` by `100` in C++ performs integer truncation (e.g. `99 / 100 == 0`), silently wiping out depth penalties smaller than 100 units. Dividing by `100.0` (with `static_cast<double>`) preserves exact fractional penalties.
+     **A:** `coords` is `int[100][3]`. Dividing an `int` by `100` truncates fractional depth penalties (e.g., `99 / 100 == 0`). Floating-point division preserves exact penalties.
   2. *Q: Are the 3D heuristics admissible here?*
-     **A:** Not in general. If an edge has low energy cost `w(u,v) = 1` across a 50-unit coordinate jump, $h(u) = 50 > c(u,v) = 1$, overestimating true cost. They ARE admissible whenever $w(u,v) \ge d_k(u,v)$ for every edge, since $(1 + |\Delta z|/100) \ge 1$.
-  3. *Q: When all three heuristics are admissible, which one expands the fewest nodes and why?*
-     **A:** 3D Manhattan expands the fewest nodes because it dominates the others ($h_{\text{Manhattan}} \ge h_{\text{Euclidean}} \ge h_{\text{Chebyshev}}$), giving tighter $f$-values that prune more off-path nodes.
+     **A:** Not in general. If an edge has low energy cost `w(u,v) = 1` across a 50-unit coordinate jump, $h(u) = 50 > c(u,v)$, overestimating true cost. They ARE admissible whenever $w(u,v) \ge d_k(u,v)$ for all edges, because $(1 + |\Delta z|/100) \ge 1$.
+  3. *Q: When all three heuristics are admissible, which expands the fewest nodes and why?*
+     **A:** 3D Manhattan expands the fewest nodes because it dominates Euclidean and Chebyshev ($h_1 \ge h_2 \ge h_3$), pruning more off-path vertices.
 
 ---
 
 ## 3. Task 3 — Probabilistic Pathfinding under Hazard Risk (`findProbabilisticPath`)
 
 - **Algorithm:**
-  - Reset `g_lastPsafe = 0.0` immediately at function entry.
-  - Step cost `u -> v`: `distMatrix[u][v] + lambda * riskMatrix[u][v]` (edge exists iff `distMatrix[u][v] > 0`).
-  - Heuristic `h(n)`: Mode 1 = 2D Manhattan, Mode 2 = 2D Euclidean on `coords[i][0..1]`.
-  - After `runAStar` returns `pathStates`, compute `g_lastPsafe = prod(1.0 - riskMatrix[u][v])` (`1.0` for single-node path, `0.0` if no path).
+  - Reset `g_lastPsafe = 0.0` at function entry.
+  - Step cost `u -> v`: `distMatrix[u][v] + lambda * riskMatrix[u][v]`.
+  - Heuristic `h(n)`: Mode 1 = 2D Manhattan, Mode 2 = 2D Euclidean, Mode 3 = 2D Chebyshev on `coords[i][0..1]`.
+  - Node names: `"(x,y)"` (no spaces).
+  - Walk the returned `PathNode` list along `pathStates`, setting each node's cumulative `pSafe` (`1.0` at start, multiplied by `1.0 - riskMatrix[u][v]` on each edge) and saving the final value to `g_lastPsafe`.
 - **Key invariants:**
-  - `g` is additive (expected cost), whereas `P_safe` is multiplicative (assuming independent edge survival events).
-  - Increasing $\lambda$ shifts preference from short/risky routes toward longer/safer routes.
+  - `g` is additive (expected cost), while `pSafe` is multiplicative (independent edge survival).
+  - Increasing $\lambda$ shifts route selection from short/risky to longer/safer paths.
 - **Likely oral-exam questions:**
-  1. *Q: Why don't we maximize `P_safe` directly inside A* instead of using `lambda * riskMatrix[u][v]`?*
-     **A:** The assignment defines the objective as a linear expected-cost trade-off $g(n) = \sum [d(u,v) + \lambda P_{\text{risk}}(u,v)]$ so $\lambda$ controls the balance between distance and risk, and then evaluates $P_{\text{safe}}$ on the chosen route.
-  2. *Q: Why do we reset `g_lastPsafe = 0.0` at the start of every call?*
-     **A:** Because `g_lastPsafe` is a global variable, a previous successful call could leave a stale non-zero value if the next call fails (unreachable or invalid indices) unless we reset it upfront.
+  1. *Q: Why is `pSafe` stored on every `PathNode` as well as `g_lastPsafe`?*
+     **A:** Storing cumulative `pSafe` on each `PathNode` lets callers (and LMS's `printPath`) inspect the running survival probability at every waypoint along the path, starting from `1.0` at the source.
+  2. *Q: How does $\lambda$ affect the optimal route?*
+     **A:** At $\lambda = 0$, hazard risk is ignored and A* minimizes physical distance. As $\lambda$ increases past the crossover threshold $\lambda^* = \Delta d / (-\Delta \sum P_{\text{risk}})$, the safer route becomes cheaper in expected cost.
   3. *Q: What if `startPoint == goalPoint`?*
-     **A:** The path has zero edges, so the empty product gives $P_{\text{safe}} = 1.0$, and the returned linked list has a single node with $g = h = f = 0$.
+     **A:** Zero edges are traversed, so the single-node path has `g = h = f = 0` and `pSafe = 1.0`.
 
 ---
 
 ## 4. Task 4 — Game Character Navigation (`findGamePath`)
 
 - **Algorithm:**
-  - Grid of size `m x n` (`x` = row, `y` = col), 8 directions (`DIR_DX`, `DIR_DY`, `DIR_NAMES`).
-  - Terrain cost of **target** cell: `0` (flat) = `1.0`, `2` (swamp) = `2.0`, `1` (obstacle) = blocked.
+  - Grid of size `m x n` (`x` = row, `y` = col), 8 directions.
+  - Terrain cost of **target** cell: `0` (flat) = `1.0`, `2` (swamp) = `2.0`, `1` (obstacle) = impassable.
   - Diagonal move multiplies base cost by `1.5`, and is allowed ONLY if both cardinal neighbors `(x + dx, y)` and `(x, y + dy)` are in bounds and NOT `1` (corner-cutting rule).
   - Heuristic: Mode 1 = Manhattan, Mode 2 = Chebyshev.
-  - Node naming: `"Start"` for first node, then direction taken to reach each subsequent node.
+  - Output list: omits the initial `"Start"` node when moves are taken, returning the sequence of movement direction actions (`Down`, `Right`, `Down-Right`, ...).
 - **Key invariants:**
-  - Mode 2 (Chebyshev) is admissible and consistent (every step costs $\ge 1.0$ and changes Chebyshev distance by at most 1).
-  - Mode 1 (Manhattan) is **not admissible** because a 1-step flat diagonal costs `1.5` while Manhattan estimates `2.0`.
+  - Mode 2 (Chebyshev) is **admissible and consistent** (every step costs $\ge 1.0$ and reduces $\max(|\Delta x|, |\Delta y|)$ by at most 1).
+  - Mode 1 (Manhattan) is **not admissible** because a flat diagonal move costs `1.5` while Manhattan estimates `2.0`.
 - **Likely oral-exam questions:**
-  1. *Q: Why is Manhattan not admissible in Task 4, whereas Chebyshev is?*
-     **A:** Moving diagonally from `(0,0)` to `(1,1)` on flat ground has true cost `1.5`, but Manhattan gives $|1-0| + |1-0| = 2.0 > 1.5$ (overestimates). Chebyshev gives $\max(1, 1) = 1.0 \le 1.5$, and no move can ever reduce $\max(|\Delta x|, |\Delta y|)$ by more than 1 while costing less than `1.0`.
-  2. *Q: How does your code prevent diagonal corner-cutting?*
-     **A:** Before accepting a diagonal move `(x, y) -> (x + dx, y + dy)`, we check bounds and verify `mapGrid[x + dx][y] != 1 && mapGrid[x][y + dy] != 1`. Note that swamp cells (`2`) do NOT block corner-cutting — only obstacles (`1`) do.
-  3. *Q: How do you reconstruct the direction labels from the parent array?*
-     **A:** `runAStar` passes `(curState, prevState)` to `adapter.formatName`. If `prevState == -1`, it returns `"Start"`; otherwise it computes `(dx, dy)` between `prevCell` and `curCell` and looks up the matching string in `DIR_NAMES`.
+  1. *Q: Why is Manhattan non-admissible here while Chebyshev is admissible?*
+     **A:** A single diagonal move from `(0,0)` to `(1,1)` on flat terrain costs `1.5`, but Manhattan says `2.0 > 1.5`. Chebyshev says `max(1, 1) = 1.0 <= 1.5`, and no step can reduce Chebyshev distance by more than 1 while costing less than `1.0`.
+  2. *Q: Do swamp cells (`2`) block diagonal corner-cutting?*
+     **A:** No — only obstacles (`1`) block diagonal corner-cutting. We check `mapGrid[x + dx][y] == 1 || mapGrid[x][y + dy] == 1`.
+  3. *Q: Why do you delete the head `"Start"` node before returning?*
+     **A:** Internally `runAStar` builds the full `start -> goal` state sequence; freeing the dummy `"Start"` head node prevents a memory leak while matching the action-only output format.
 
 ---
 
 ## 5. Task 5 — VLSI PCB Wire Routing with Bending Penalty (`findPCBPath`)
 
 - **Algorithm:**
-  1. Check `m > 0`, `n > 0`, `m * n <= 100`. Zero the `(m*n) x (m*n)` block of `weightMatrix`, then set `weightMatrix[u][v] = 1.0` for every 4-adjacent pair of free cells (`pcbGrid == 0`).
-  2. Validate `start` and `exit` are in bounds and free.
-  3. Run `runAStar` on the augmented state space `state = cellId * 5 + prevDir` (`prevDir` in `0..3` = Up/Down/Left/Right, `4` = None for start).
-  4. Step cost = `1.0 + (prevDir != 4 && prevDir != d ? 0.5 : 0.0)`. Goal test = `(state / 5) == exitCell`.
-  5. Heuristic: Mode 1 = Manhattan, Mode 2 = Chebyshev (independent of direction; both admissible and consistent).
+  1. Validate `m > 0`, `n > 0`, `m * n <= 100`. Zero the `(m*n) x (m*n)` block of `weightMatrix`.
+  2. Populate `weightMatrix[u][v]` symmetrically for all 8-adjacent free cell pairs (`pcbGrid == 0`): `1.0` for cardinal neighbors, `1.5` for diagonal neighbors (no corner-cutting restriction).
+  3. Run `runAStar` on the direction-augmented state space `state = cellId * 9 + prevDir` (`prevDir` in `0..7` = 8 directions, `8` = None for start).
+  4. Step cost = `weightMatrix[cell][nextCell] + (prevDir != 8 && prevDir != d ? 0.5 : 0.0)`. Goal test = `(state / 9) == exitCell`.
+  5. Heuristic: Mode 1 = Manhattan, Mode 2 = Chebyshev. Node names: `"(x, y)"`.
 - **Key invariants:**
-  - Augmenting the state with `prevDir` is **required for correctness** — without it, a cheaper arrival to an intermediate cell in the "wrong" direction could prune a slightly more expensive arrival in the "right" direction that avoids a future `0.5` bend.
-  - Because `weightMatrix` is `100 x 100`, `m * n` must be $\le 100$.
+  - Augmenting the state with `prevDir` (`9` directions) is **required for correctness**: two paths reaching the same cell from different directions incur different future bending penalties.
+  - Because diagonal edges cost `1.5`, **Mode 2 (Chebyshev)** is admissible and consistent, whereas **Mode 1 (Manhattan)** is not unconditionally admissible (just like Task 4).
 - **Likely oral-exam questions:**
-  1. *Q: Why can't we just store `parent[cell]` and check direction on the fly without expanding the state space to `m * n * 5`?*
-     **A:** Suppose two paths reach cell `C` with the same cost `g = 4.0`: Path 1 arrives going Right, Path 2 arrives going Down. If the only exit from `C` goes Down, Path 2 continues for `1.0` while Path 1 pays `1.5`. If we only kept one `bestG[C]`, Path 1 would discard Path 2 and return a suboptimal path! Separating `(C, Right)` and `(C, Down)` keeps both.
-  2. *Q: Why is `prevDir = 4` (`None`) needed for the start state?*
-     **A:** The first wire segment leaving the start pin has no prior direction, so it must NOT incur a `0.5` bending penalty regardless of whether it starts Up, Down, Left, or Right.
-  3. *Q: Why are both Manhattan and Chebyshev admissible in Task 5?*
-     **A:** Movement is 4-directional and every edge costs at least `1.0` (possibly `1.5` with a bend). Since each step reduces Manhattan distance by at most `1`, we have $\text{Chebyshev} \le \text{Manhattan} \le \text{true cost}$.
+  1. *Q: Why do we need `m * n * 9` states instead of `m * n`?*
+     **A:** Without `prevDir` in the state, arriving at cell `C` with cost `g` going `Down` could discard an arrival going `Down-Right` at the same `g` — even if continuing `Down-Right` avoids a `0.5` bend on the next step! Separating `(C, prevDir)` preserves the Markov property of shortest paths.
+  2. *Q: Why is `prevDir = 8` (`None`) used for the start state?*
+     **A:** The first segment leaving the start pin has no prior direction, so it must not incur a `0.5` bending penalty regardless of which of the 8 directions it takes.
+  3. *Q: Why is `m * n <= 100` required?*
+     **A:** Because `weightMatrix` has fixed size `100 x 100` and each cell `(x, y)` maps to vertex ID `x * n + y`; if `m * n > 100`, indexing `weightMatrix[u][v]` would overflow the array bounds.

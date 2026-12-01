@@ -8,15 +8,18 @@ struct PathNode {
     double f;
     double g;
     double h;
+    double pSafe;
     PathNode* next;
 };
 
-PathNode* createPathNode(const std::string& name, double f, double g, double h, PathNode* next = nullptr) {
+PathNode* createPathNode(const std::string& name, double f, double g, double h,
+                         PathNode* next = nullptr, double pSafe = 1.0) {
     PathNode* node = new PathNode;
     node->name = name;
     node->f = f;
     node->g = g;
     node->h = h;
+    node->pSafe = pSafe;
     node->next = next;
     return node;
 }
@@ -29,7 +32,7 @@ void freePath(PathNode* head) {
     }
 }
 
-// ============================================================================
+
 // SHARED ENGINE (Constants, Min-Heap, Tie-Breaking Comparator, Generic A*)
 // ============================================================================
 namespace {
@@ -213,7 +216,7 @@ PathNode* runAStar(int numStates,
     return head;
 }
 
-// ============================================================================
+
 // SHARED GRID CONVENTIONS (Tasks 4 & 5)
 // ============================================================================
 
@@ -243,12 +246,12 @@ double heuristicGrid2D(int x, int y, int gx, int gy, int mode) {
     return dx + dy;
 }
 
-// ============================================================================
+
 // TASK 5 HELPERS: VLSI PCB Wire Routing with Bending Penalty
 // ============================================================================
 
-const int PCB_NUM_DIRS = 5;    // 0..3 = Up/Down/Left/Right, 4 = None (start state)
-const int PCB_DIR_NONE = 4;
+const int PCB_NUM_DIRS = 9;    // 0..7 = 8 directions, 8 = None (start state)
+const int PCB_DIR_NONE = 8;
 const double PCB_BEND_PENALTY = 0.5;
 
 // A6: In pcbGrid, 0 = free, 1 (non-zero) = obstacle.
@@ -256,11 +259,11 @@ inline bool isFreePCB(int cellValue) {
     return cellValue == 0;
 }
 
-// R9: Isolated naming helper for Task 5 -> "(x,y)".
+// R9: Isolated naming helper for Task 5 — LMS format "(x, y)".
 std::string formatNamePCB(int cellId, int n) {
     int x = cellId / n;
     int y = cellId % n;
-    return "(" + std::to_string(x) + "," + std::to_string(y) + ")";
+    return "(" + std::to_string(x) + ", " + std::to_string(y) + ")";
 }
 
 struct PCBAdapter {
@@ -291,8 +294,8 @@ struct PCBAdapter {
         int x = cell / n;
         int y = cell % n;
 
-        // 4-directional movement using the populated graph weightMatrix.
-        for (int d = 0; d < 4; ++d) {
+        // 8-directional movement using the populated graph weightMatrix.
+        for (int d = 0; d < 8; ++d) {
             int nx = x + DIR_DX[d];
             int ny = y + DIR_DY[d];
             if (!inGridBounds(nx, ny, m, n)) {
@@ -319,7 +322,7 @@ struct PCBAdapter {
 
 
 
-// ============================================================================
+
 // TASK 5: VLSI PCB Wire Routing with Bending Penalty
 // ============================================================================
 PathNode* findPCBPath(int pcbGrid[100][100], int m, int n, int startX,
@@ -339,20 +342,25 @@ PathNode* findPCBPath(int pcbGrid[100][100], int m, int n, int startX,
         }
     }
 
-    // Populate symmetric weight 1.0 between 4-adjacent free cells.
+    // Populate symmetric weights: 1.0 for cardinal neighbors, 1.5 for diagonal neighbors
+    // (no corner-cutting restriction in Task 5 per LMS reference tests).
     for (int x = 0; x < m; ++x) {
         for (int y = 0; y < n; ++y) {
             if (!isFreePCB(pcbGrid[x][y])) {
                 continue;
             }
             int u = cellToId(x, y, n);
-            for (int d = 0; d < 4; ++d) {
-                int nx = x + DIR_DX[d];
-                int ny = y + DIR_DY[d];
-                if (inGridBounds(nx, ny, m, n) && isFreePCB(pcbGrid[nx][ny])) {
-                    int v = cellToId(nx, ny, n);
-                    weightMatrix[u][v] = 1.0;
+            for (int d = 0; d < 8; ++d) {
+                int dx = DIR_DX[d];
+                int dy = DIR_DY[d];
+                int nx = x + dx;
+                int ny = y + dy;
+                if (!inGridBounds(nx, ny, m, n) || !isFreePCB(pcbGrid[nx][ny])) {
+                    continue;
                 }
+                bool isDiagonal = (dx != 0 && dy != 0);
+                int v = cellToId(nx, ny, n);
+                weightMatrix[u][v] = isDiagonal ? 1.5 : 1.0;
             }
         }
     }
