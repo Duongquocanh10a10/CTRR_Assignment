@@ -285,12 +285,15 @@ PathNode* findAUVPath(double weightMatrix[100][100], int coords[100][3],
     if (startPoint < 0 || startPoint >= MAX_NODES || goalPoint < 0 || goalPoint >= MAX_NODES) {
         return nullptr;
     }
+    if (mode != 1 && mode != 2 && mode != 3) {
+        return nullptr;
+    }
 
     AUVAdapter adapter;
     adapter.weightMatrix = weightMatrix;
     adapter.coords = coords;
     adapter.goalPoint = goalPoint;
-    adapter.mode = (mode == 1 || mode == 2 || mode == 3) ? mode : 1;
+    adapter.mode = mode;
 
     return runAStar(MAX_NODES, startPoint, adapter);
 }

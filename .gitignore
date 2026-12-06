@@ -1,4 +1,5 @@
 # Compiled binaries and object files
+build/
 *.exe
 *.o
 *.out

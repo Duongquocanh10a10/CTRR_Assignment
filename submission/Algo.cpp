@@ -354,6 +354,10 @@ struct ProbabilisticAdapter {
     void forEachNeighbor(int u, Callback&& visit) const {
         for (int v = 0; v < MAX_NODES; ++v) {
             if (v != u && hasEdge(distMatrix[u][v])) {
+                // Spec requires P_risk(u, v) in [0, 1); skip fatal (>= 1.0) or invalid (< 0.0) edges.
+                if (riskMatrix[u][v] < 0.0 || riskMatrix[u][v] >= 1.0) {
+                    continue;
+                }
                 // Expected traversal cost combines distance and lambda-weighted hazard risk.
                 double cost = distMatrix[u][v] + lambda * riskMatrix[u][v];
                 visit(v, cost);
@@ -624,12 +628,15 @@ PathNode* findAUVPath(double weightMatrix[100][100], int coords[100][3],
     if (startPoint < 0 || startPoint >= MAX_NODES || goalPoint < 0 || goalPoint >= MAX_NODES) {
         return nullptr;
     }
+    if (mode != 1 && mode != 2 && mode != 3) {
+        return nullptr;
+    }
 
     AUVAdapter adapter;
     adapter.weightMatrix = weightMatrix;
     adapter.coords = coords;
     adapter.goalPoint = goalPoint;
-    adapter.mode = (mode == 1 || mode == 2 || mode == 3) ? mode : 1;
+    adapter.mode = mode;
 
     return runAStar(MAX_NODES, startPoint, adapter);
 }
@@ -646,6 +653,9 @@ PathNode* findProbabilisticPath(double distMatrix[100][100],
     if (startPoint < 0 || startPoint >= MAX_NODES || goalPoint < 0 || goalPoint >= MAX_NODES) {
         return nullptr;
     }
+    if (lambda < 0.0 || (mode != 1 && mode != 2 && mode != 3)) {
+        return nullptr;
+    }
 
     ProbabilisticAdapter adapter;
     adapter.distMatrix = distMatrix;
@@ -653,7 +663,7 @@ PathNode* findProbabilisticPath(double distMatrix[100][100],
     adapter.coords = coords;
     adapter.goalPoint = goalPoint;
     adapter.lambda = lambda;
-    adapter.mode = (mode == 1 || mode == 2 || mode == 3) ? mode : 1;
+    adapter.mode = mode;
 
     std::vector<int> pathStates;
     PathNode* path = runAStar(MAX_NODES, startPoint, adapter, &pathStates);

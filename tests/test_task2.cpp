@@ -142,7 +142,7 @@ void testEdgeCases() {
         check(findAUVPath(w, c, 0, 100, 1) == nullptr, "goal == 100 returns nullptr");
     }
 
-    // 3. Invalid mode falls back to Mode 1 (3D Manhattan)
+    // 3. Invalid mode returns nullptr
     {
         zeroMatrix(w);
         zeroCoords(c);
@@ -151,12 +151,7 @@ void testEdgeCases() {
         w[0][1] = 20.0;
 
         PathNode* p = findAUVPath(w, c, 0, 1, 99);
-        double totalG = -1.0;
-        check(verifyAUVPath(p, w, c, 0, 1, 99, totalG), "invalid mode falls back to Mode 1");
-        if (p != nullptr) {
-            check(std::fabs(p->h - 19.0) < EPS, "invalid mode h(0) == 3+4+12 == 19.0");
-            freePath(p);
-        }
+        check(p == nullptr, "invalid mode returns nullptr");
     }
 
     // 4. Depth penalty flips route:
